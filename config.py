@@ -49,13 +49,13 @@ ODA_CONVERTER_PATH = None
 for path in ODA_PATHS:
     if os.path.exists(path):
         ODA_CONVERTER_PATH = path
-        print(f"✓ ODA found at: {path}")
+        print(f"ODA found at: {path}")
         break
 
 if ODA_CONVERTER_PATH is None:
-    print("⚠️  ODA not found")
+    print("Warning: ODA not found")
 else:
-    print("✓ Config loaded successfully")
+    print("Config loaded successfully")
 
 # --- Anthropic API key: env var, falling back to a local .env file (never hardcoded) ---
 ENV_FILE_PATH = PROJECT_ROOT / ".env"
