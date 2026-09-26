@@ -894,6 +894,7 @@ class StructuralIntentInTheInterface(Base):
         self.s.review_observations([o.id for o in arch.observations], accept=True, reason="checked")
         detected, _ = self.s.levels()
         self.s.establish_levels({l.key: i * 3000.0 for i, l in enumerate(detected)}, elevation_type="finished_floor", reason="sections")
+        self.ws.chat_mode = False                                  # these tests cover the Evidence & Details list and card, not the chat
         self.screen = self.ws.review
         self.screen.set_mode("structural")
 
