@@ -367,7 +367,12 @@ class IssueEvidenceAndReadinessTests(unittest.TestCase):
         p = self.p
         p.add_issue(self.blocking())
         self.assertFalse(p.readiness().ready)
-        p.resolve_issue("I1", "Added a node under C5.")
+        with self.assertRaises(ValidationError):                                   # a blocking issue cannot just be closed (audit C1)
+            p.resolve_issue("I1", "Added a node under C5.")
+        self.assertFalse(p.readiness().ready)
+        p.add_decision(EngineeringDecision("D-FIX", "A. Engineer", DecisionSource.ENGINEER, Target.project(),
+                                           DecisionCategory.LAYOUT, "Added a node under C5.", status=DecisionStatus.ACCEPTED))
+        p.resolve_issue("I1", "Added a node under C5.", "D-FIX")
         self.assertTrue(p.readiness().ready)
 
 

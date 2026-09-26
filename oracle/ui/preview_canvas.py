@@ -45,8 +45,11 @@ STYLES = {                                  # quiet by default: the drawing is t
     "split_low": ("#2f5d9e", 2, (4, 3)),
     "split_high": ("#2f7a50", 2, (4, 3)),
     "panel": ("#2f7a50", 2, ()),                # reserved for slab panels (a later phase)
+    "proposal": ("#c0761a", 2, (4, 3)),         # Oracle's structural PROPOSAL: dashed amber, unlike drawing geometry and unlike approved intent
+    "intent_accepted": ("#2f7a50", 2, ()),      # ENGINEER-APPROVED structural intent: solid green
 }
-_POLYLINE_DASH = {"align_preview": None, "split_line": (6, 3), "split_low": (4, 3), "split_high": (4, 3), "panel": None}
+_POLYLINE_DASH = {"align_preview": None, "split_line": (6, 3), "split_low": (4, 3), "split_high": (4, 3), "panel": None, "proposal": (4, 3),
+                  "intent_accepted": None, "selected": None, "view_rejected": (2, 4)}
 STRUCTURAL, ORIGINAL = "structural", "original"
 MARKER_COLORS = {"plan": "#2f5d9e", "reference": "#2f7a50"}
 MAX_DRAWN = 12000

@@ -17,6 +17,7 @@ Dependencies:
     tkinter, oracle.ui, oracle_wizard (imported lazily), tests.drawing_factory.
 """
 
+import dataclasses
 import gc
 import re
 import tempfile
@@ -26,6 +27,7 @@ from pathlib import Path
 from tkinter import ttk
 from unittest import mock
 
+from oracle.application import ActionRefused
 from tests.drawing_factory import three_storey_sheet
 from tests.tiers import tier
 
@@ -62,6 +64,7 @@ class ScriptedPrompts:
         self.engineer_input = ("These columns are existing and retained.", "from the site visit")
         self.number, self.level, self.pair = "3200", "GROUND", ("0", "0")
         self.view_type = ("section", "It is the section through the stair core.")
+        self.structural = {"role": None, "condition": "existing", "attributes": {}, "note": ""}
         self.confirm_answer = True
         self.establish = None
 
@@ -100,6 +103,10 @@ class ScriptedPrompts:
     def ask_view_type(self, view_name, current_label, choices, current_key):
         self.shown.append(("view_type", view_name, current_label, tuple(k for k, _l in choices), current_key))
         return self.view_type
+
+    def ask_structural_decision(self, subject, modify, current_role):
+        self.shown.append(("structural_decision", subject, modify, current_role))
+        return self.structural
 
     def ask_level(self, view_name, options):
         self.shown.append(("level", view_name))
@@ -872,3 +879,218 @@ class GuidedDrawingTools(Base):
         for word in ("Type", "Plan", "Status", "Needs review"):
             self.assertIn(word, shown)
         self.assertEqual([t for t in all_text(self.screen) if INTERNAL.search(t)], [])
+
+
+@tier("integration")
+class StructuralIntentInTheInterface(Base):
+    inch = False
+
+    def setUp(self):
+        super().setUp()
+        self.interpret()
+        self.s = self.ws.session
+        arch = self.s.project.architecture
+        self.s.review_views([v.id for v in arch.views], accept=True, reason="checked")
+        self.s.review_observations([o.id for o in arch.observations], accept=True, reason="checked")
+        detected, _ = self.s.levels()
+        self.s.establish_levels({l.key: i * 3000.0 for i, l in enumerate(detected)}, elevation_type="finished_floor", reason="sections")
+        self.screen = self.ws.review
+        self.screen.set_mode("structural")
+
+    def rows(self):
+        return [self.screen.tree.item(i, "text") for i in _tree_items(self.screen.tree)]
+
+    def generate(self):
+        self.ws.run_action("generate_structural", self.s.structural_card("structural:summary"))
+        self.assertEqual(self.screen.mode, "structural")
+
+    def test_the_flow_is_drawing_then_architectural_review_then_structural_intent(self):
+        labels = [w["text"] for w in self.screen.stage_labels]
+        self.assertEqual(labels, ["Drawing", "Architectural review", "Structural review", "Structural intent"])
+        self.assertEqual(str(self.screen.stage_labels[3]["fg"]), "#2f5d9e")                     # the current stage stands out
+        self.screen.set_mode("queue")
+        self.assertNotEqual(str(self.screen.stage_labels[3]["fg"]), "#2f5d9e")
+
+    def test_before_anything_is_proposed_the_engineer_is_offered_one_clear_step(self):
+        card = " ".join(all_text(self.screen.card_scroll.body))
+        self.assertIn("Oracle can propose", card)
+        self.assertIn("nothing becomes structure until you accept it", card)
+        self.assertEqual(buttons(self.screen.footer)[0], "Propose structural candidates")
+        self.assertEqual(self.s.project.structural_candidates, [])
+
+    def test_proposing_shows_a_short_summary_and_only_proposals_none_of_them_decided(self):
+        self.generate()
+        rows = self.rows()
+        self.assertTrue(any(r.startswith("Structural intent") and "to decide" in r for r in rows))
+        self.assertTrue(any(r.startswith("Columns (") for r in rows))
+        self.assertTrue(any(r.startswith("Walls likely") for r in rows))
+        self.assertEqual({c.status.value for c in self.s.project.structural_candidates}, {"proposed"})
+        self.assertEqual(self.s.project.approved_structural_intent().items, ())
+        self.assertIn("Structural (", self.screen.struct_btn["text"])
+
+    def test_a_proposal_is_drawn_on_the_reserved_layer_apart_from_the_drawing_and_apart_from_approved_intent(self):
+        self.generate()
+        styles = {style for _line, style in self.ws.canvas.structural.polylines}
+        self.assertEqual(styles, {"proposal"})                                                  # dashed amber: Oracle's proposal, not the drawing's geometry
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.ws.on_select(f"sc:{column.id}")
+        self.ws.run_action("accept_candidate", self.s.structural_card(f"sc:{column.id}"))
+        self.ws.on_select(f"sc:{column.id}")
+        self.assertIn("selected", {style for _l, style in self.ws.canvas.structural.polylines})
+        self.ws.on_select("structural:summary")
+        self.assertIn("intent_accepted", {style for _l, style in self.ws.canvas.structural.polylines})   # solid green: engineer-approved
+        self.assertEqual(self.ws.canvas.mode, "structural")                                     # the clean structural rendering stays; furniture stays hidden
+        self.screen.set_drawing_mode("original")
+        self.assertTrue(self.ws.canvas.structural.polylines)                                    # the comparison mode keeps the overlay
+
+    def test_the_candidate_card_uses_progressive_disclosure_and_never_states_a_proposal_as_fact(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.ws.on_select(f"sc:{column.id}")
+        text = " ".join(all_text(self.screen.card_scroll.body))
+        for phrase in ("ORACLE PROPOSES", "Possible column", "WHAT ORACLE SEES", "WHY", "EVIDENCE", "Confidence:", "Section and size: unknown", "not proof of a column"):
+            self.assertIn(phrase.upper() if phrase.isupper() else phrase, text if not phrase.isupper() else text.upper())
+        self.assertEqual(buttons(self.screen.footer)[0], "Accept")
+        self.assertEqual(sorted(buttons(self.screen.footer)[1:]), ["Ask Engineer", "Modify…", "Reject", "Review evidence"])
+        self.assertNotIn("Engineer approved", text)
+
+    def test_competing_readings_are_one_row_and_the_other_reading_is_offered(self):
+        self.generate()
+        wall = next(c for c in self.s.project.structural_candidates if c.kind.value == "wall_candidate" and c.role == "wall")
+        self.assertTrue(any(r.startswith("⚠  Wall") for r in self.rows()))
+        self.ws.on_select(f"sc:{wall.id}")
+        text = " ".join(all_text(self.screen.card_scroll.body))
+        self.assertIn("OTHER READING ORACLE CONSIDERED", text.upper())
+        self.assertIn("Architectural only (no structural role)", text)
+        self.assertIn("Choose another reading…", buttons(self.screen.footer))
+
+    def test_accepting_asks_for_the_condition_records_the_engineers_decision_and_reads_as_approved(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.prompts.structural = {"role": None, "condition": "existing", "attributes": {}, "note": "seen on site"}
+        self.ws.on_select(f"sc:{column.id}")
+        self.ws.run_action("accept_candidate", self.s.structural_card(f"sc:{column.id}"))
+        self.assertEqual(self.prompts.shown[-1][0], "structural_decision")
+        held = self.s.project.get_candidate(column.id)
+        self.assertEqual((held.status.value, held.condition.value), ("accepted", "existing"))
+        self.ws.on_select(f"sc:{column.id}")
+        text = " ".join(all_text(self.screen.card_scroll.body))
+        self.assertIn("Engineer approved", text)
+        self.assertNotIn("ORACLE PROPOSES", text.upper())
+        self.assertTrue(any("Existing column" in r for r in self.rows()))
+
+    def test_modify_records_the_engineers_own_version_and_keeps_oracles_proposal(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.prompts.structural = {"role": "column", "condition": "new", "attributes": {"section": {"shape": "rectangular", "width_mm": 300, "depth_mm": 300}}, "note": ""}
+        self.ws.run_action("modify_candidate", self.s.structural_card(f"sc:{column.id}"))
+        self.assertEqual(self.s.project.get_candidate(column.id).status.value, "overridden")
+        mine = [c for c in self.s.project.structural_candidates if c.modified_from == column.id]
+        self.assertEqual((len(mine), mine[0].origin, mine[0].condition.value), (1, "engineer", "new"))
+
+    def test_cancelling_a_structural_dialog_records_nothing(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.prompts.structural = None
+        before = self.s.project.to_json()
+        self.ws.run_action("accept_candidate", self.s.structural_card(f"sc:{column.id}"))
+        self.ws.run_action("modify_candidate", self.s.structural_card(f"sc:{column.id}"))
+        self.assertEqual(self.s.project.to_json(), before)
+
+    def test_reject_keeps_the_proposal_on_record(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.ws.run_action("reject_candidate", self.s.structural_card(f"sc:{column.id}"))
+        self.assertEqual(self.s.project.get_candidate(column.id).status.value, "rejected")
+        self.assertNotIn(column.id, [i.id for i in self.s.project.approved_structural_intent().items])
+
+    def test_ask_engineer_takes_free_text_and_shows_it_as_engineer_input_without_changing_the_proposal(self):
+        self.generate()
+        wall = next(c for c in self.s.project.structural_candidates if c.kind.value == "wall_candidate" and c.role == "wall")
+        self.prompts.engineer_input = ("This is an architectural partition. Do not model it structurally.", "per the architect")
+        self.ws.on_select(f"sc:{wall.id}")
+        self.ws.run_action("ask_engineer", self.s.structural_card(f"sc:{wall.id}"))
+        self.assertEqual(self.prompts.shown[-1][0], "ask_engineer")
+        held = self.s.project.get_candidate(wall.id)
+        self.assertEqual((held.status.value, held.role), ("proposed", "wall"))
+        self.assertEqual(self.s.project.get_clarification(held.clarification_ids[0]).statement, "This is an architectural partition. Do not model it structurally.")
+        self.ws.on_select(f"sc:{wall.id}")
+        text = " ".join(all_text(self.screen.card_scroll.body))
+        self.assertIn("ENGINEER INPUT", text.upper())
+        self.assertIn("Do not model it structurally.", text)
+        self.assertIn("Accept", buttons(self.screen.footer))                                     # the engineer still has to decide
+
+    def test_no_internal_ids_hashes_or_raw_confidence_are_on_the_structural_screens(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        wall = next(c for c in self.s.project.structural_candidates if c.kind.value == "wall_candidate" and c.role == "wall")
+        for key in ("structural:summary", f"sc:{column.id}", f"sc:{wall.id}"):
+            self.ws.on_select(key)
+            shown = all_text(self.screen)
+            self.assertEqual([t for t in shown if INTERNAL.search(t)], [], key)
+            self.assertFalse([t for t in shown if re.search(r"\b0\.\d\d\b", t)], key)
+
+    def test_evidence_and_details_still_holds_the_technical_side_of_a_proposal(self):
+        self.generate()
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.ws.on_select(f"sc:{column.id}")
+        self.ws.run_action("review_evidence", self.s.structural_card(f"sc:{column.id}"))
+        self.assertIsNotNone(self.ws.panels)
+
+    def test_a_possible_transfer_is_a_row_the_engineer_must_decide(self):
+        arch = self.s.project.architecture
+        view = next(v for v in arch.views if v.title == "SECOND FLOOR PLAN")
+        column = next(o for o in arch.observations if o.view_id == view.id and o.kind == "column_symbol")
+        arch.replace(dataclasses.replace(column, geometry=tuple((x + 4000.0, y) for x, y in column.geometry)))
+        self.generate()
+        rows = self.rows()
+        self.assertTrue(any("Possible transfer" in r for r in rows))
+        rel = next(r for r in self.s.project.structural_relationships if r.subtype == "possible_transfer")
+        self.ws.on_select(f"sr:{rel.id}")
+        text = " ".join(all_text(self.screen.card_scroll.body))
+        self.assertIn("Oracle does not call this a transfer", text)
+        self.assertEqual(buttons(self.screen.footer)[0], "Accept")
+
+    def test_creating_the_structural_model_is_offered_only_for_approved_intent_and_builds_only_what_the_engineer_supplied(self):
+        self.generate()
+        self.assertEqual(self.s.structural_card("structural:summary").actions, [])                # nothing approved: nothing to build
+        column = next(c for c in self.s.project.structural_candidates if c.kind.value == "column_candidate")
+        self.prompts.structural = {"role": "column", "condition": "new", "attributes": {"section": {"shape": "rectangular", "width_mm": 300, "depth_mm": 300}}, "note": ""}
+        self.ws.run_action("modify_candidate", self.s.structural_card(f"sc:{column.id}"))
+        card = self.s.structural_card("structural:summary")
+        self.assertEqual(card.actions, ["build_model"])
+        self.ws.on_select("structural:summary")
+        self.assertIn("Create structural model from approved intent", buttons(self.screen.footer))
+        self.ws.run_action("build_model", card)
+        self.assertEqual(len(list(self.s.project.building.elements)), 1)
+
+    def test_a_group_can_be_accepted_together_and_each_one_is_still_a_recorded_decision_of_the_engineer(self):
+        self.generate()
+        label = next(r.group for r in self.s.structural_rows() if r.state == "needs_review" and r.key.startswith("sc:"))
+        n = self.s.structural_group_size(label)
+        self.assertGreater(n, 0)
+        self.ws.on_select(f"grp:s:{label}")
+        self.assertIn("Accept Oracle's reading for all", buttons(self.screen.footer))
+        before = len(self.s.decision_rows())
+        self.ws.run_action("group_accept", self.s.structural_card(f"grp:s:{label}"))
+        self.assertEqual(self.prompts.shown[-1][0], "structural_decision")
+        self.assertEqual(len(self.s.decision_rows()) - before, n)                              # one decision per proposal, never one for many
+        self.assertEqual(self.s.structural_group_size(label), 0)
+        self.assertEqual(self.s.structural_card(f"grp:s:{label}").actions, [])
+        self.assertTrue(all(c.decision_id for c in self.s.project.structural_candidates if c.status.value == "accepted"))
+
+    def test_cancelling_the_group_dialog_records_nothing_and_an_empty_group_is_refused(self):
+        self.generate()
+        label = next(r.group for r in self.s.structural_rows() if r.state == "needs_review" and r.key.startswith("sc:"))
+        self.prompts.structural = None
+        before = self.s.project.to_json()
+        self.ws.run_action("group_accept", self.s.structural_card(f"grp:s:{label}"))
+        self.assertEqual(self.s.project.to_json(), before)
+        self.prompts.structural = {"role": None, "condition": "existing", "attributes": {}, "note": ""}
+        self.ws.run_action("group_accept", self.s.structural_card(f"grp:s:{label}"))
+        with self.assertRaises(ActionRefused):
+            self.s.decide_structural_group(label)
+
+    def test_the_legacy_structural_steps_are_untouched(self):
+        import oracle_wizard
+        self.assertEqual(len(oracle_wizard.STEP_TITLES), 8)

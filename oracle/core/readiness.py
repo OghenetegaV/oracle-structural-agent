@@ -41,6 +41,7 @@ class BlockerKind(str, Enum):
     ASSUMED_VALUE = "assumed_value"
     NO_BUILDING = "no_building"
     UNREVIEWED_VIEW = "unreviewed_view"
+    STRUCTURAL_DECISION = "structural_decision"   # a REQUIRED structural candidate or relationship nobody has decided yet (schema 0.6.0)
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,8 @@ class ProjectReadiness:
         labels = {BlockerKind.BLOCKING_ISSUE: "blocking issue(s)", BlockerKind.OPEN_INTERPRETATION:
                   "unresolved interpretation(s)", BlockerKind.ASSUMED_VALUE: "assumed value(s)",
                   BlockerKind.NO_BUILDING: "missing building model",
-                  BlockerKind.UNREVIEWED_VIEW: "view(s) awaiting engineer review"}
+                  BlockerKind.UNREVIEWED_VIEW: "view(s) awaiting engineer review",
+                  BlockerKind.STRUCTURAL_DECISION: "required structural decision(s)"}
         counts = {}
         for b in self.blockers:
             counts[b.kind] = counts.get(b.kind, 0) + 1

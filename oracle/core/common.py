@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Iterable, Mapping, Optional
 
-SCHEMA_VERSION = "0.5.0"
+SCHEMA_VERSION = "0.7.0"
 
 # Two points/nodes closer than this on the same level are treated as the same point.
 POSITION_TOL_MM = 1.0
@@ -58,6 +58,7 @@ class TargetScope(str, Enum):
     NODE = "node"
     GRID = "grid"
     ARCHITECTURAL = "architectural"  # a view, layer classification, observation, frame or the drawing itself
+    STRUCTURAL = "structural"        # a structural candidate or relationship: Oracle's proposal about structural intent (schema 0.6.0)
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,10 @@ class Target:
     @classmethod
     def architectural(cls, object_id: str) -> "Target":
         return cls(TargetScope.ARCHITECTURAL, object_id)
+
+    @classmethod
+    def structural(cls, object_id: str) -> "Target":
+        return cls(TargetScope.STRUCTURAL, object_id)
 
     @classmethod
     def grid(cls, label: str) -> "Target":

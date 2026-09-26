@@ -2,12 +2,14 @@
 
 Purpose:
     Turns the contents of a view into ARCHITECTURAL OBSERVATIONS: what the drawing appears to show, as
-    neutral records. Linework on wall, window, stair, grid, roof, floor and furniture layers becomes one
+    neutral records. Linework on wall, window, grid, roof, floor and furniture layers becomes one
     aggregated observation per layer (with a count and a sample of source entities); doors, windows and
     existing columns drawn as blocks or closed shapes become individual observations; labels ("STAIR",
     "LIFT", "VOID OVER...", "DOUBLE HEIGHT", "BALCONY", "TOILET", "SHAFT") become observations at the
     label, matched with one typo allowed and enclosed by the smallest closed shape around the label when
-    there is one. Vertical evidence adds level lines and partial floor lines from sections.
+    there is one. Vertical evidence adds level lines and partial floor lines from sections. Stair and
+    handrail LINEWORK (as opposed to a "STAIR" label) is deliberately not observed at all: it carries no
+    structural reading worth an engineer's review, so it is skipped before it ever becomes a proposal.
 
 Role in Oracle:
     Stage 6. It states architecture, not structure: a wall observation is not a structural wall, a closed
@@ -38,6 +40,7 @@ from typing import Optional
 from oracle.core import HintKind, ValueStatus
 
 from .naming import has_word
+from .structure_geometry import grid_axes, wall_segments
 
 _SAMPLE = 25
 
@@ -45,12 +48,14 @@ _SAMPLE = 25
 # A kind is an OBSERVATION ("a rectangular symbol is drawn here"); a hint is a proposed INTERPRETATION ("it may be a column");
 # only an engineer's decision and an evidence link make it a structural fact. Adding a kind means adding its meaning here.
 OBSERVATION_VOCABULARY = {
+    "wall_segment": "a wall drawn as two parallel lines on a wall layer, measured as a rectangle (its centre line, length and thickness)",
+    "grid_axis": "a long grid line with the label written at its end",
     "wall": "linework on a layer named for walls", "wall_external": "linework on a layer named for external walls",
     "wall_internal": "linework on a layer named for internal walls or partitions",
     "door": "a door symbol (a placed block on a door layer)", "window": "a window symbol (a placed block on a window layer)",
     "glazing": "glazing linework", "column_symbol": "a closed symbol or block on a layer named for columns",
-    "beam_symbol": "linework on a layer named for beams", "stair_linework": "linework on a layer named for stairs",
-    "lift_linework": "linework on a layer named for lifts", "handrail": "handrail or balustrade linework",
+    "beam_symbol": "linework on a layer named for beams",
+    "lift_linework": "linework on a layer named for lifts",
     "grid_lines": "grid linework", "roof_linework": "linework on a layer named for roofs",
     "floor_linework": "linework on a layer named for floors", "furniture": "furniture linework",
     "casework": "casework linework", "sanitary_fixtures": "sanitary fixture linework", "ramp": "ramp linework",
@@ -64,8 +69,8 @@ OBSERVATION_VOCABULARY = {
     "partial_floor_line": "a horizontal line spanning only part of a section or elevation",
 }
 _LINEWORK = {"wall": "wall", "wall_external": "wall_external", "wall_internal": "wall_internal", "window": "glazing",
-             "stair": "stair_linework", "grid": "grid_lines", "roof": "roof_linework", "floor": "floor_linework",
-             "beam": "beam_symbol", "handrail": "handrail", "furniture": "furniture", "casework": "casework",
+             "grid": "grid_lines", "roof": "roof_linework", "floor": "floor_linework",
+             "beam": "beam_symbol", "furniture": "furniture", "casework": "casework",
              "sanitary": "sanitary_fixtures", "ramp": "ramp", "lift": "lift_linework"}
 _LABELS = (("STAIR", "stair", HintKind.STAIR_OPENING), ("STAIRS", "stair", HintKind.STAIR_OPENING),
            ("STAIRCASE", "stair", HintKind.STAIR_OPENING), ("LIFT", "lift", HintKind.LIFT_SHAFT),
@@ -110,13 +115,15 @@ def _enclosure(region, point) -> Optional[object]:
     return best
 
 
-def plan_observations(region, layer_class: dict, layer_conf: dict, unit_factor: float) -> list:
+def plan_observations(region, layer_class: dict, layer_conf: dict, unit_factor: float, plan: bool = False) -> list:
     out = []
     by_layer: dict = {}
     for e in region.geometry:
         by_layer.setdefault(e.layer, []).append(e)
     for layer, entities in sorted(by_layer.items()):
         cls, conf = layer_class.get(layer, "unknown"), layer_conf.get(layer, 0.0)
+        if cls in ("stair", "handrail"):
+            continue                                     # not proposed at all: stair and handrail linework carry no structural reading worth reviewing
         if cls in ("door", "window"):
             inserts = [e for e in entities if e.kind == "INSERT"]
             for e in inserts:
@@ -139,6 +146,8 @@ def plan_observations(region, layer_class: dict, layer_conf: dict, unit_factor: 
             if cls == "beam":
                 spec.hint = HintKind.BEAM_CANDIDATE
             out.append(spec)
+    if plan:
+        out.extend(_plan_geometry(region, layer_class, layer_conf, unit_factor))
     labelled = set()
     for t in region.texts:
         if len(t.text) > 60:
@@ -167,6 +176,35 @@ def plan_observations(region, layer_class: dict, layer_conf: dict, unit_factor: 
         if "DOUBLE" in t.text.upper().split() and has_word(t.text, "HEIGHT") is not None and t.id not in labelled:
             out.append(ObservationSpec("double_height_space", ValueStatus.INFERRED, 0.6, t.layer, [t.id], [t.centre], False,
                                        t.text, 1, HintKind.DOUBLE_HEIGHT, [("label", f"the text {t.text!r} names a double-height space", 0.6)]))
+    return out
+
+
+_WALL_LAYERS = ("wall", "wall_external", "wall_internal")
+
+
+def _plan_geometry(region, layer_class: dict, layer_conf: dict, unit_factor: float) -> list:
+    """Wall segments (parallel line pairs) and grid axes of a PLAN, measured from its linework. Plans drawn rotated in the sheet are left to the
+    aggregated layer observations: the pairing rules are stated for drawing axes."""
+    out = []
+    if abs(getattr(region, "rotation_deg", 0.0) or 0.0) > 0.5:
+        return out
+    wall_entities = [e for e in region.geometry if layer_class.get(e.layer) in _WALL_LAYERS]
+    conf = max((layer_conf.get(e.layer, 0.0) for e in wall_entities), default=0.0)
+    for s in wall_segments(wall_entities, unit_factor):
+        mm = s.thickness * unit_factor
+        layer = next((e.layer for e in wall_entities if e.id == s.entity_ids[0]), None)
+        out.append(ObservationSpec("wall_segment", ValueStatus.INFERRED, round(0.8 * layer_conf.get(layer, conf), 2), layer, list(s.entity_ids),
+                                   s.rectangle(), True, f"{mm:g} mm thick", len(s.entity_ids), None,
+                                   [("geometry", f"two parallel lines {mm:g} mm apart on a wall layer, {s.length * unit_factor:,.0f} mm long", layer_conf.get(layer, conf))]))
+    grid_lines = [e for e in region.geometry if layer_class.get(e.layer) == "grid"]
+    grid_labels = [t for t in region.texts if str(layer_class.get(t.layer, "")).startswith("grid")]
+    for a in grid_axes(grid_lines, grid_labels, unit_factor):
+        layer = next((e.layer for e in grid_lines if e.id == a.entity_ids[0]), None)
+        ids = list(a.entity_ids[:_SAMPLE])                             # every line the axis was measured from, plus its label if one was found:
+        out.append(ObservationSpec("grid_axis", ValueStatus.SOURCE, round(0.9 * layer_conf.get(layer, 0.0), 2), layer, ids,     # count matches, so it is never mistaken for a sample
+                                   [a.start, a.end], False, a.label, len(ids), None,
+                                   [("layer_class", "a long grid line" + (f" labelled {a.label!r}" if a.label else " with no label found near its ends"),
+                                     layer_conf.get(layer, 0.0))]))
     return out
 
 

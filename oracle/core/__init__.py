@@ -31,6 +31,10 @@ from .approved import (
     ApprovedArchitecture, ApprovedHint, ApprovedLevel, ApprovedObservation, ApprovedView, EngineerGuidance,
 )
 from .clarifications import EngineerClarification
+from .approved_intent import ApprovedStructuralIntent, IntentItem, IntentRelation
+from .structural import (
+    ATTRIBUTE_KEYS, CandidateKind, ElementCondition, EvidenceRef, ProposalStatus, RelationKind, ROLES, StructuralCandidate, StructuralRelationship,
+)
 from .building import ELEVATION_TYPES, BuildingModel, GridLine, Level, Node
 from .common import SCHEMA_VERSION, SchemaVersionError, Target, TargetScope, ValidationError
 from .decisions import DecisionCategory, DecisionSource, DecisionStatus, EngineeringDecision
@@ -51,7 +55,8 @@ from .readiness import Blocker, BlockerKind, ProjectReadiness
 from .value_status import ENGINEER_STATUSES, ValueStatus, ValueStatusRecord
 
 __all__ = [
-    "EngineerClarification", "EngineerGuidance", "ApprovedArchitecture", "ApprovedHint", "ApprovedLevel", "ApprovedObservation", "ApprovedView", "ELEVATION_TYPES",
+    "EngineerClarification", "EngineerGuidance", "ApprovedStructuralIntent", "IntentItem", "IntentRelation", "ATTRIBUTE_KEYS", "CandidateKind",
+    "ElementCondition", "EvidenceRef", "ProposalStatus", "RelationKind", "ROLES", "StructuralCandidate", "StructuralRelationship", "ApprovedArchitecture", "ApprovedHint", "ApprovedLevel", "ApprovedObservation", "ApprovedView", "ELEVATION_TYPES",
     "Effect", "EffectKind", "EvidenceLink", "EvidenceRelation", "Trace", "TraceStep",
     "BuildingModel", "GridLine", "Level", "Node", "SCHEMA_VERSION", "SchemaVersionError", "Target", "TargetScope",
     "ValidationError", "DecisionCategory", "DecisionSource", "DecisionStatus", "EngineeringDecision",

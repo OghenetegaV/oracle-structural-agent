@@ -257,6 +257,60 @@ class Prompts:
         self._finish(win)
         return result["value"]
 
+    def ask_structural_decision(self, subject: str, modify: bool, current_role: Optional[str]) -> Optional[dict]:
+        """Accept (state the condition) or Modify (role, condition, engineer-supplied values) a structural proposal. Returns a dict or None."""
+        from oracle.application.structural_review import CONDITION_LABEL, ROLE_LABEL
+        win = self._form("Modify proposal" if modify else "Accept proposal")
+        result = {"value": None}
+        tk.Label(win, text="Modify proposal" if modify else "Accept proposal", font=theme.H2, bg=theme.BG).pack(anchor="w", padx=20, pady=(16, 0))
+        tk.Label(win, text=subject, font=theme.SMALL, bg=theme.BG, fg=theme.MUTED, wraplength=460, justify="left").pack(anchor="w", padx=20)
+        role = tk.StringVar(value=current_role or "unknown")
+        if modify:
+            tk.Label(win, text="What is it?", font=theme.BOLD, bg=theme.BG).pack(anchor="w", padx=20, pady=(10, 2))
+            ttk.Combobox(win, textvariable=role, state="readonly", width=44, values=list(ROLE_LABEL)).pack(anchor="w", padx=20)
+        tk.Label(win, text="Condition", font=theme.BOLD, bg=theme.BG).pack(anchor="w", padx=20, pady=(10, 2))
+        condition = tk.StringVar(value="unknown")
+        ttk.Combobox(win, textvariable=condition, state="readonly", width=44, values=list(CONDITION_LABEL)).pack(anchor="w", padx=20)
+        fields = {}
+        if modify:
+            tk.Label(win, text="Values you supply (leave empty if unknown: Oracle never assumes them)", font=theme.SMALL, bg=theme.BG, fg=theme.MUTED).pack(anchor="w", padx=20, pady=(10, 2))
+            row = tk.Frame(win, bg=theme.BG)
+            row.pack(anchor="w", padx=20)
+            for label, key in (("Section width mm", "width"), ("Section depth mm", "depth"), ("Thickness mm", "thickness")):
+                tk.Label(row, text=label, font=theme.SMALL, bg=theme.BG).grid(row=0, column=len(fields), padx=(0, 6))
+                var = tk.StringVar()
+                tk.Entry(row, textvariable=var, width=12, font=theme.BODY).grid(row=1, column=len(fields), padx=(0, 6))
+                fields[key] = var
+        tk.Label(win, text="Optional note", font=theme.SMALL, bg=theme.BG, fg=theme.MUTED).pack(anchor="w", padx=20, pady=(10, 2))
+        note = tk.Text(win, width=56, height=3, font=theme.BODY, wrap="word", relief="flat", highlightthickness=1, highlightbackground=theme.LINE_STRONG)
+        note.pack(padx=20)
+        message = tk.Label(win, text="", font=theme.SMALL, bg=theme.BG, fg=theme.RED)
+        message.pack(anchor="w", padx=20)
+
+        def ok():
+            attributes = {}
+            try:
+                if fields.get("width", tk.StringVar()).get().strip() and fields.get("depth", tk.StringVar()).get().strip():
+                    attributes["section"] = {"shape": "rectangular", "width_mm": float(fields["width"].get()), "depth_mm": float(fields["depth"].get())}
+                elif fields.get("width", tk.StringVar()).get().strip() or fields.get("depth", tk.StringVar()).get().strip():
+                    message.config(text="Give both the section width and depth, or neither.")
+                    return
+                if fields.get("thickness", tk.StringVar()).get().strip():
+                    attributes["thickness_mm"] = float(fields["thickness"].get())
+            except ValueError:
+                message.config(text="Enter sizes as numbers in millimetres.")
+                return
+            result["value"] = {"role": role.get() if modify else None, "condition": None if condition.get() == "unknown" and not modify else condition.get(),
+                               "attributes": attributes, "note": note.get("1.0", "end").strip()}
+            win.destroy()
+
+        row = tk.Frame(win, bg=theme.BG)
+        row.pack(fill="x", padx=20, pady=14)
+        button(row, "Apply Engineer Decision" if modify else "Accept", ok, "primary").pack(side="right")
+        button(row, "Cancel", win.destroy).pack(side="right", padx=8)
+        self._finish(win)
+        return result["value"]
+
     def ask_view_type(self, view_name: str, current_label: str, choices: list, current_key: str) -> Optional[tuple]:
         """Change View Type: the view is NOT rejected, only re-classified. `choices` is [(key, label)]. Returns (key, note) or None."""
         win = self._form("Change View Type")

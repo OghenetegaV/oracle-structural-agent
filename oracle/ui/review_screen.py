@@ -38,12 +38,16 @@ from . import theme
 from .preview_canvas import ORIGINAL, STRUCTURAL, PreviewCanvas
 from .widgets import ScrollFrame, WrapLabel, button, caption
 
-QUEUE, VIEWS = "queue", "views"
+QUEUE, VIEWS, STRUCT = "queue", "views", "structural"
+STAGES = (("Drawing", None), ("Architectural review", (QUEUE, VIEWS)), ("Structural review", None), ("Structural intent", (STRUCT,)))
 ACTION_LABEL = {
     "accept_suggestion": "Accept suggestion", "choose_another": "Choose another…", "enter_value": "Enter engineer value…",
     "ask_engineer": "Ask Engineer", "review_evidence": "Review evidence", "accept_view": "Accept", "reject_view": "Reject View",
     "reconsider": "Reconsider", "review_views": "Review one by one", "set_levels": "Set building levels…", "set_view_level": "Set floor…",
     "acknowledge_issue": "Acknowledge…", "save_project": "Save project", "view_actions": "View Actions  ▾",
+    "generate_structural": "Propose structural candidates", "accept_candidate": "Accept", "reject_candidate": "Reject", "modify_candidate": "Modify…",
+    "choose_alternative": "Choose another reading…", "accept_relationship": "Accept", "reject_relationship": "Reject",
+    "build_model": "Create structural model from approved intent", "group_accept": "Accept Oracle's reading for all",
 }
 MENU_LABEL = {"change_type": "Change View Type…", "align_plan": "Align Plan…", "split_view": "Split View…", "reject_view": "Reject View…",
               "ask_engineer": "Ask Engineer…", "review_evidence": "Review Evidence"}
@@ -78,7 +82,16 @@ class ReviewScreen(tk.Frame):
         bar = tk.Frame(self, bg=theme.PANEL, highlightthickness=1, highlightbackground=theme.LINE)
         bar.pack(fill="x")
         button(bar, "←  Oracle home", self.ws.exit, "link", bg=theme.PANEL).pack(side="left", padx=(10, 6), pady=8)
-        tk.Label(bar, text="Architectural Drawing Review", font=theme.H2, bg=theme.PANEL, fg=theme.INK).pack(side="left", padx=8)
+        tk.Label(bar, text="Drawing Review", font=theme.H2, bg=theme.PANEL, fg=theme.INK).pack(side="left", padx=8)
+        self.stage_labels = []
+        strip = tk.Frame(bar, bg=theme.PANEL)
+        strip.pack(side="left", padx=(6, 10))
+        for i, (name, _modes) in enumerate(STAGES):
+            if i:
+                tk.Label(strip, text="\u203a", font=theme.SMALL, bg=theme.PANEL, fg=theme.LINE_STRONG).pack(side="left", padx=3)
+            lab = tk.Label(strip, text=name, font=theme.SMALL, bg=theme.PANEL, fg=theme.MUTED)
+            lab.pack(side="left")
+            self.stage_labels.append(lab)
         self.flash_label = tk.Label(bar, text="", font=theme.SMALL, bg=theme.PANEL, fg=theme.GREEN)
         self.flash_label.pack(side="left", padx=16)
         self.details_btn = button(bar, "Evidence & Details", lambda: self.ws.open_details(), "secondary", padx=12, pady=5)
@@ -185,6 +198,7 @@ class ReviewScreen(tk.Frame):
         switch.pack(fill="x", padx=12, pady=(10, 4))
         self.queue_btn = self._segment(switch, "Review queue", lambda: self.set_mode(QUEUE))
         self.views_btn = self._segment(switch, "Views", lambda: self.set_mode(VIEWS))
+        self.struct_btn = self._segment(switch, "Structural", lambda: self.set_mode(STRUCT))
         self.tree = ttk.Treeview(card, show="tree", selectmode="browse", height=3, style="Oracle.Treeview")
         self.tree.column("#0", width=380, stretch=True)
         self.tree.tag_configure("group", font=theme.BOLD, foreground=theme.MUTED)
@@ -289,9 +303,12 @@ class ReviewScreen(tk.Frame):
 
     def set_mode(self, mode: str, *, refresh: bool = True) -> None:
         self.mode = mode
-        for btn, name in ((self.queue_btn, QUEUE), (self.views_btn, VIEWS)):
+        for btn, name in ((self.queue_btn, QUEUE), (self.views_btn, VIEWS), (self.struct_btn, STRUCT)):
             on = name == mode
             btn.config(bg=theme.ACCENT_SOFT if on else theme.PANEL, fg=theme.ACCENT if on else theme.MUTED, activebackground=theme.ACCENT_SOFT)
+        for lab, (_name, modes) in zip(self.stage_labels, STAGES):
+            on = bool(modes) and mode in modes
+            lab.config(fg=theme.ACCENT if on else theme.MUTED, font=theme.BOLD if on else theme.SMALL)
         if refresh:
             self.ws.refresh()
 
@@ -299,7 +316,7 @@ class ReviewScreen(tk.Frame):
         if self._silent:
             return
         sel = self.tree.selection()
-        if not sel or sel[0].startswith("grp:") or sel[0] == self.current_key:
+        if not sel or (sel[0].startswith("grp:") and not sel[0].startswith("grp:s:")) or sel[0] == self.current_key:
             return                                # (a programmatic selection is echoed back as an event; showing the same item again would loop)
         self.ws.on_select(sel[0])
 
@@ -383,9 +400,30 @@ class ReviewScreen(tk.Frame):
         finally:
             self._silent = False
 
-    def set_counts(self, todo_count: int, views_count: int) -> None:
+    def set_counts(self, todo_count: int, views_count: int, structural_count: int = 0) -> None:
         self.queue_btn.config(text=f"Review queue ({todo_count})")
         self.views_btn.config(text=f"Views ({views_count})")
+        self.struct_btn.config(text=f"Structural ({structural_count})" if structural_count else "Structural")
+
+    def fill_structural(self, summary, rows: list) -> None:
+        """The Structural Intent list: a summary row, then the things to decide grouped by kind (competing readings are one row)."""
+        self._silent = True
+        try:
+            self.tree.delete(*self.tree.get_children())
+            head = "Structural intent" + (f"  \u2014  {summary.lines[0]}" if summary.has_proposals else "  \u2014  not proposed yet")
+            self.tree.insert("", "end", iid="structural:summary", text=head, tags=("group",))
+            groups = {}
+            for r in rows:
+                groups.setdefault(r.group, []).append(r)
+            for name, items in groups.items():
+                open_n = sum(1 for r in items if r.state == "needs_review")
+                gid = f"grp:s:{name}"
+                self.tree.insert("", "end", iid=gid, text=f"{name} ({len(items)})" + (f"  \u2014  {open_n} to review" if open_n else ""), open=open_n > 0 and len(items) <= 12,
+                                 tags=("group",))
+                for r in items:
+                    self.tree.insert(gid, "end", iid=r.key, text=r.label, tags=(("accepted",) if r.state == "accepted" else ("rejected",) if r.state == "rejected" else ("todo",)))
+        finally:
+            self._silent = False
 
     def show_choice(self, sources: list) -> None:
         """Several drawing sources and none chosen: ask, never pick."""
@@ -418,6 +456,11 @@ class ReviewScreen(tk.Frame):
         if card.kind == "view":
             tone = {"needs_review": "oracle", "accepted": "decision", "rejected": "rejected"}[card.state]
             caption(inner, guide.STATE_WORDS[card.state], _TONE_BG[tone][1]).pack(fill="x")
+        elif card.kind in ("candidate", "relationship"):
+            proposed = "accept_candidate" in card.actions or "accept_relationship" in card.actions
+            caption(inner, "Oracle proposes" if proposed else "Structural intent", theme.AMBER if proposed else theme.GREEN).pack(fill="x")
+        elif card.kind in ("structural_start", "structural_summary"):
+            caption(inner, "Structural intent", theme.ACCENT).pack(fill="x")
         elif card.kind == "answered":
             caption(inner, "Decided", theme.GREEN).pack(fill="x")
         elif card.kind == "complete":
@@ -438,7 +481,15 @@ class ReviewScreen(tk.Frame):
             row.pack(fill="x", pady=1)
             tk.Label(row, text="•", bg=theme.PANEL, fg=theme.MUTED, font=theme.BODY).pack(side="left", anchor="n")
             WrapLabel(row, text=fact, pad=18, font=theme.SMALL, bg=theme.PANEL, fg=theme.INK).pack(side="left", fill="x", expand=True)
-        if card.suggestions:
+        for heading, lines in card.sections:
+            caption(inner, heading, theme.MUTED).pack(fill="x", pady=(8, 0))
+            for line in lines:
+                WrapLabel(inner, text=line, font=theme.BODY if heading == "What Oracle sees" else theme.SMALL, bg=theme.PANEL,
+                          fg=theme.INK if heading != "Evidence" else theme.MUTED).pack(fill="x", pady=1)
+        if card.suggestions and card.kind == "candidate":
+            self._voice_block(inner, "oracle", "Other reading Oracle considered",
+                              [(f"{s.label}  \u00b7  confidence {s.confidence}", theme.SMALL, theme.INK) for s in card.suggestions])
+        elif card.suggestions:
             self._suggestion_block(inner, card)
         if card.rejection is not None:
             self._voice_block(inner, "rejected", "Engineer decision", [("Rejected — " + card.rejection.reason, theme.BOLD, theme.RED)]
@@ -451,6 +502,65 @@ class ReviewScreen(tk.Frame):
             self._voice_block(inner, "engineer_input", "Engineer input", [(text, theme.BODY, theme.INK), (f"{who}  ·  {when}", theme.SMALL, theme.MUTED),
                                                                             (fate, theme.SMALL, theme.MUTED)])
         self._build_actions(card)
+
+    # ------------------------------------------------------------------ the structural chat
+
+    def show_chat(self, messages: list, *, on_quick, on_send, on_evidence) -> None:
+        """The conversational way to work through structural intent: one Oracle message at a time, with quick-reply buttons under the LATEST
+        one, and a free-text box always available underneath. `messages` is the full transcript (oracle.application.chat.ChatMessage);
+        `on_quick(action, row_key)`, `on_send(text, row_key)` and `on_evidence(row_key)` are the workspace's callbacks."""
+        self._card = None
+        body = self.card_scroll
+        body.clear()
+        for child in self.footer.winfo_children():
+            child.destroy()
+        inner = body.body
+        last_oracle = max((i for i, m in enumerate(messages) if m.speaker == "oracle"), default=-1)
+        for i, m in enumerate(messages):
+            self._chat_bubble(inner, m)
+            if i == last_oracle and m.quick_replies:
+                self._chat_quick_replies(inner, m, on_quick, on_evidence)
+        self.chat_entry_var = getattr(self, "chat_entry_var", None) or tk.StringVar()
+        entry_row = tk.Frame(self.footer, bg=theme.PANEL)
+        entry_row.pack(fill="x", pady=(4, 0))
+        entry = tk.Entry(entry_row, textvariable=self.chat_entry_var, font=theme.BODY, relief="solid", bd=1)
+        entry.pack(side="left", fill="x", expand=True, ipady=5, padx=(0, 6))
+        current_key = messages[last_oracle].row_key if last_oracle >= 0 else None
+
+        def send(event=None) -> None:
+            text = self.chat_entry_var.get().strip()
+            if text:
+                self.chat_entry_var.set("")
+                on_send(text, current_key)
+
+        entry.bind("<Return>", send)
+        button(entry_row, "Send", send, "primary", pady=5).pack(side="right")
+        entry.focus_set()
+        self.update_idletasks()
+        body.canvas.yview_moveto(1.0)
+
+    def _chat_bubble(self, parent, m) -> None:
+        colors = {"oracle": (theme.AMBER_BG, theme.INK, "Oracle"), "engineer": (theme.ACCENT_SOFT, theme.INK, "You"),
+                 "system": (theme.BG, theme.MUTED, "")}
+        bg, fg, label = colors.get(m.speaker, (theme.PANEL, theme.INK, ""))
+        anchor = "e" if m.speaker == "engineer" else "w"
+        bubble = tk.Frame(parent, bg=bg)
+        bubble.pack(fill="x", pady=(10, 0))
+        if label:
+            tk.Label(bubble, text=label, font=theme.CAPTION, bg=bg, fg=theme.MUTED, anchor=anchor).pack(fill="x", padx=12, pady=(7, 0))
+        WrapLabel(bubble, text=m.text, pad=24, font=theme.BODY if m.speaker != "system" else theme.SMALL, bg=bg, fg=fg, justify="left",
+                 anchor=anchor).pack(fill="x", padx=12, pady=(0 if label else 8, 8))
+
+    def _chat_quick_replies(self, parent, m, on_quick, on_evidence) -> None:
+        row = tk.Frame(parent, bg=theme.PANEL)
+        row.pack(fill="x", pady=(4, 0), anchor="w", padx=4)
+        kinds = {"accept": "primary", "reject": "danger"}
+        for action, label in m.quick_replies:
+            if action == "evidence":
+                cb = lambda: on_evidence(m.row_key)  # noqa: E731
+            else:
+                cb = lambda a=action: on_quick(a, m.row_key)  # noqa: E731
+            button(row, label, cb, kinds.get(action, "secondary"), pady=4).pack(side="left", padx=(0, 6), pady=(2, 2))
 
     def _voice_block(self, parent, tone: str, title: str, lines: list) -> None:
         bg, fg = _TONE_BG[tone]
@@ -484,7 +594,7 @@ class ReviewScreen(tk.Frame):
         grid = tk.Frame(self.footer, bg=theme.PANEL)
         grid.pack(fill="x")
         for i, action in enumerate(secondary):
-            kind = "danger" if action == "reject_view" else "secondary"
+            kind = "danger" if action in ("reject_view", "reject_candidate", "reject_relationship") else "secondary"
             self._action_button(grid, action, labels, card, kind, pady=3, font=theme.SMALL).grid(row=i // 2, column=i % 2, sticky="ew", padx=(0 if i % 2 == 0 else 6, 0), pady=2)
         grid.columnconfigure(0, weight=1, uniform="a")
         grid.columnconfigure(1, weight=1, uniform="a")
@@ -499,11 +609,22 @@ class ReviewScreen(tk.Frame):
                 self.popup_alternatives(card, holder["b"])
             elif action == "view_actions":
                 self.popup_view_actions(card, holder["b"])
+            elif action == "choose_alternative":
+                self.popup_candidate_alternatives(card, holder["b"])
             else:
                 self.ws.run_action(action, card)
 
         holder["b"] = button(parent, labels.get(action, action), run, kind, **kw)
         return holder["b"]
+
+    def popup_candidate_alternatives(self, card, widget) -> None:
+        menu = tk.Menu(self, tearoff=0, font=theme.BODY)
+        for s in card.suggestions:
+            menu.add_command(label=f"Accept: {s.label}   ({s.confidence})", command=lambda cid=s.id: self.ws.act_decide_candidate(cid, "accept"))
+        try:
+            menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height())
+        finally:
+            menu.grab_release()
 
     def popup_view_actions(self, card, widget) -> None:
         """The contextual View Actions menu: correcting a view is kept apart from rejecting it, and each entry opens its own small flow."""

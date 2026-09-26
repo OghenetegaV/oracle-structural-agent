@@ -208,7 +208,7 @@ class MigrationFrom040(unittest.TestCase):
         self.assertEqual(old["schema_version"], "0.4.0")
         self.assertNotIn("clarifications", old)
         p = OracleProject.from_dict(old)
-        self.assertEqual((p.schema_version, p.clarifications), ("0.5.0", []))
+        self.assertEqual((p.schema_version, p.clarifications), ("0.7.0", []))
         self.assertEqual(len(p.decisions), 2)                                         # nothing was lost or invented
         self.assertEqual(OracleProject.from_json(p.to_json()).to_json(), p.to_json())
 

@@ -37,14 +37,14 @@ from typing import Callable, Optional
 
 from oracle.application import guide
 from oracle.application import (
-    ActionRefused, ArchitecturalSession, Overlay, SourceChoiceRequired, STAGE_LABELS, WORKFLOW_STAGES, WorkflowError,
+    ActionRefused, ArchitecturalSession, Overlay, SourceChoiceRequired, STAGE_LABELS, StructuralChat, WORKFLOW_STAGES, WorkflowError,
 )
 
 from . import theme
 from .details_window import DetailsWindow
 from .dialogs import Prompts
 from .point_tools import AlignTool, SplitTool
-from .review_screen import QUEUE, VIEWS, ReviewScreen
+from .review_screen import QUEUE, STRUCT, VIEWS, ReviewScreen
 from .widgets import button
 
 LEVEL_OPTIONS = [("Ground floor", "GROUND"), ("First floor", "FLOOR:1"), ("Second floor", "FLOOR:2"), ("Third floor", "FLOOR:3"),
@@ -56,6 +56,8 @@ class ArchitecturalWorkspace(tk.Frame):
                  initial_dir: Optional[str] = None, logger: Optional[Callable[[str, str], None]] = None):
         super().__init__(master, bg=theme.BG)
         self.session = session or ArchitecturalSession(logger=logger)
+        self.chat = StructuralChat(self.session)
+        self.chat_mode = True                              # the conversational review is the default way to work through structural intent
         self.on_exit = on_exit
         self.initial_dir = initial_dir
         self.prompts = Prompts(self)
@@ -284,6 +286,7 @@ class ArchitecturalWorkspace(tk.Frame):
         def work():
             try:
                 self.session.interpret(path, engineer=engineer, add_source=add_source, progress=lambda e: events.put(("stage", e)))
+                self.chat.reset()
                 events.put(("ok", None))
             except WorkflowError as exc:
                 events.put(("error", exc))
@@ -406,8 +409,13 @@ class ArchitecturalWorkspace(tk.Frame):
         entries = s.view_entries(sid)
         rejected = s.rejected_views(sid)
         self.review.fill_header(overview, choices, active)
-        self.review.set_counts(len(todo), len([e for e in entries if e.state != "rejected"]))
-        if self.review.mode == QUEUE:
+        summary = s.structural_summary(sid)
+        rows_s = s.structural_rows(sid)
+        self.review.set_counts(len(todo), len([e for e in entries if e.state != "rejected"]), len([r for r in rows_s if r.state == "needs_review"]))
+        if self.review.mode == STRUCT:
+            self.review.fill_structural(summary, rows_s)
+            valid = {"structural:summary"} | {r.key for r in rows_s}
+        elif self.review.mode == QUEUE:
             self.review.fill_queue(todo, done)
             valid = {i.key for i in todo} | {i.key for i in done} | {"complete"}
         else:
@@ -426,7 +434,9 @@ class ArchitecturalWorkspace(tk.Frame):
         if advance and self.review.mode == QUEUE and key not in {i.key for i in todo}:
             key = None
         if key not in valid:
-            if self.review.mode == QUEUE:
+            if self.review.mode == STRUCT:
+                key = "structural:summary"
+            elif self.review.mode == QUEUE:
                 key = todo[0].key if todo else "complete"
             else:
                 first = next((e for e in entries if e.state == "needs_review"), entries[0] if entries else None)
@@ -440,6 +450,10 @@ class ArchitecturalWorkspace(tk.Frame):
         if key is None:
             return
         s = self.session
+        if key.startswith(("structural:", "sc:", "sr:", "grp:s:")):
+            self._show_structural(key)
+            return
+        self.canvas.set_structural_overlay(Overlay())
         try:
             card = s.card(key)
         except (StopIteration, KeyError, ActionRefused):
@@ -459,6 +473,92 @@ class ArchitecturalWorkspace(tk.Frame):
         except (ActionRefused, KeyError):
             overlay = Overlay()
         self.canvas.set_overlays(selection=overlay, focus=bool(overlay.focus))
+
+    def _show_structural(self, key: str) -> None:
+        """A structural proposal (or the structural summary): its card, and the proposals drawn on the reserved structural layer of the canvas."""
+        if self.chat_mode:
+            self._render_chat()
+            return
+        s = self.session
+        try:
+            card = s.structural_card(key)
+        except Exception:                                   # noqa: BLE001 - fall back to the summary when the proposal is gone
+            card = s.structural_card("structural:summary")
+            key = "structural:summary"
+        self.review.current_key = key
+        self.review.show_card(card)
+        self.review.select(key)
+        self.selected_ref = key
+        overlay = s.structural_overlay(selected=key)
+        self.canvas.set_overlays(selection=Overlay())
+        self.canvas.set_structural_overlay(overlay)
+        if overlay.focus:
+            self.canvas.focus_on(overlay.focus)
+
+    # ------------------------------------------------------------------ the structural chat
+
+    def _render_chat(self) -> None:
+        messages = self.chat.start()
+        self.review.show_chat(messages, on_quick=self.on_chat_quick, on_send=self.on_chat_send, on_evidence=self.on_chat_evidence)
+        row_key = next((m.row_key for m in reversed(messages) if m.speaker == "oracle" and m.row_key and not m.row_key.startswith("structural:")), None)
+        self.canvas.set_overlays(selection=Overlay())
+        if row_key:
+            overlay = self.session.structural_overlay(selected=row_key)
+            self.canvas.set_structural_overlay(overlay)
+            if overlay.focus:
+                self.canvas.focus_on(overlay.focus)
+        else:
+            self.canvas.set_structural_overlay(self.session.structural_overlay())
+
+    def on_chat_quick(self, action: str, row_key: Optional[str]) -> None:
+        if row_key in ("structural:summary", "structural:done", None) and action in ("generate", "generate_ai"):
+            self.chat.generate(action)
+            self.refresh()
+            return
+        if not row_key:
+            return
+        candidate_id = row_key[3:]
+        if action == "accept":
+            if row_key.startswith("sr:"):
+                self.chat.answer_accept(row_key)
+            else:
+                answer = self.prompts.ask_structural_decision(self._candidate_title(candidate_id), False, None)
+                if answer is None:
+                    return
+                self.chat.answer_accept(row_key, condition=answer["condition"])
+        elif action == "reject":
+            note = self.prompts.ask_reason("Reject proposal", f"Reject “{self._candidate_title(candidate_id)}”? Oracle keeps the proposal "
+                                           "and your decision; it will not be modelled. Reason (optional):", ok_text="Reject")
+            if note is None:
+                return
+            self.chat.answer_reject(row_key, note=note)
+        elif action == "modify":
+            role = self.session.project.get_candidate(candidate_id).role if not row_key.startswith("sr:") else None
+            answer = self.prompts.ask_structural_decision(self._candidate_title(candidate_id), True, role)
+            if answer is None:
+                return
+            attributes = {k: v for k, v in (answer.get("attributes") or {}).items() if v}
+            self.chat.answer_modify(row_key, role=answer["role"], condition=answer["condition"], attributes=attributes or None, note=answer["note"])
+        elif action == "ask":
+            answer = self.prompts.ask_engineer_input(self._candidate_title(candidate_id), None)
+            if answer is None:
+                return
+            statement, notes = answer
+            self.chat.answer_engineer_input(row_key, statement, notes)
+        self.refresh()
+
+    def on_chat_send(self, text: str, row_key: Optional[str]) -> None:
+        self.chat.answer_free_text(row_key, text)
+        self.refresh()
+
+    def on_chat_evidence(self, row_key: Optional[str]) -> None:
+        if not row_key or row_key.startswith("structural:"):
+            return
+        try:
+            card = self.session.structural_card(row_key)
+        except Exception:                                    # noqa: BLE001 - nothing to show if the proposal is gone
+            return
+        self._open_evidence_for(card)
 
     def on_select(self, key: str) -> None:
         """The engineer chose a row of the queue or the views list."""
@@ -519,10 +619,28 @@ class ArchitecturalWorkspace(tk.Frame):
             self.act_accept_alternative(card.set_id, top.id)
         elif action == "enter_value":
             self.act_enter_height(card.set_id)
+        elif action == "ask_engineer" and card.kind in ("candidate", "relationship"):
+            self.act_ask_structural(card.candidate_id)
         elif action == "ask_engineer":
             self.act_ask_engineer(card.ask_target, card.set_id)
         elif action == "review_evidence":
             self._open_evidence_for(card)
+        elif action == "generate_structural":
+            self.act_generate_structural()
+        elif action == "group_accept":
+            self.act_group_accept(card.candidate_id)
+        elif action == "accept_candidate":
+            self.act_decide_candidate(card.candidate_id, "accept")
+        elif action == "reject_candidate":
+            self.act_decide_candidate(card.candidate_id, "reject")
+        elif action == "modify_candidate":
+            self.act_modify_candidate(card.candidate_id)
+        elif action == "accept_relationship":
+            self.act_decide_relationship(card.candidate_id, "accept")
+        elif action == "reject_relationship":
+            self.act_decide_relationship(card.candidate_id, "reject")
+        elif action == "build_model":
+            self.act_create_model()
         elif action == "accept_view":
             self.act_review_views(card.view_ids, True)
         elif action == "reject_view":
@@ -802,6 +920,89 @@ class ArchitecturalWorkspace(tk.Frame):
         statement, notes = answer
         self._act(lambda: self.session.ask_engineer(target_id, statement, notes, set_id), "Saved as engineer input.")
 
+    # ---- structural intent: Oracle proposes, the engineer decides
+
+    def act_generate_structural(self) -> None:
+        proposal = self._act(lambda: self.session.generate_structural_candidates(), "Structural candidates proposed: nothing is accepted until you decide.")
+        if proposal is not None and not proposal.candidates and not self.session.project.structural_candidates:
+            self.flash("Nothing to propose yet: approve the drawing's observations first (Evidence & Details, Observations).", error=True)
+            return
+        if proposal is not None and self.review.mode != STRUCT:
+            self.review.set_mode(STRUCT, refresh=False)
+            self.review.current_key = None
+            self.refresh()
+
+    def act_group_accept(self, label: Optional[str]) -> None:
+        """Accept Oracle's leading reading for every open row of one group: asked once (the condition), recorded once per proposal."""
+        if not label:
+            return
+        n = self.session.structural_group_size(label)
+        answer = self.prompts.ask_structural_decision(f"all {n} in \u201c{label}\u201d", False, None)
+        if answer is None:
+            return
+        condition, note = answer["condition"], answer["note"]
+        self._act(lambda: self.session.decide_structural_group(label, condition=condition, note=note), f"Accepted Oracle's reading for {n} item(s): each is your decision on record.")
+
+    def act_decide_candidate(self, candidate_id: Optional[str], outcome: str) -> None:
+        if not candidate_id:
+            return
+        if outcome == "accept":
+            answer = self.prompts.ask_structural_decision(self._candidate_title(candidate_id), False, None)
+            if answer is None:
+                return
+            condition, note = answer["condition"], answer["note"]
+            self._act(lambda: self.session.decide_structural(candidate_id, "accept", condition=condition, note=note), "Accepted: it is now approved structural intent.")
+        else:
+            note = self.prompts.ask_reason("Reject proposal", f"Reject \u201c{self._candidate_title(candidate_id)}\u201d? Oracle keeps the proposal and your decision; it will not be modelled. "
+                                           "Reason (optional):", ok_text="Reject")
+            if note is None:
+                return
+            self._act(lambda: self.session.decide_structural(candidate_id, "reject", note=note), "Rejected: kept on record, not modelled.")
+
+    def act_modify_candidate(self, candidate_id: Optional[str]) -> None:
+        if not candidate_id:
+            return
+        answer = self.prompts.ask_structural_decision(self._candidate_title(candidate_id), True, self.session.project.get_candidate(candidate_id).role)
+        if answer is None:
+            return
+        attributes = {k: v for k, v in (answer.get("attributes") or {}).items() if v}
+        self._act(lambda: self.session.decide_structural(candidate_id, "modify", role=answer["role"], condition=answer["condition"], attributes=attributes or None,
+                                                         note=answer["note"]), "Your version is approved; Oracle's proposal is kept in the history.")
+
+    def act_decide_relationship(self, relationship_id: Optional[str], outcome: str) -> None:
+        if not relationship_id:
+            return
+        r = self.session.project.get_relationship(relationship_id)
+        word = "transfer" if r.subtype == "possible_transfer" else r.relation.value
+        note = self.prompts.ask_reason(f"{'Accept' if outcome == 'accept' else 'Reject'} {word}",
+                                       f"{'Accept' if outcome == 'accept' else 'Reject'} this possible {word}? " + ("It becomes approved structural intent." if outcome == "accept" else "It is kept on record.")
+                                       + " Reason (optional):", ok_text="Accept" if outcome == "accept" else "Reject")
+        if note is None:
+            return
+        self._act(lambda: self.session.decide_structural_relationship(relationship_id, outcome, note), "Recorded.")
+
+    def act_ask_structural(self, target_id: Optional[str]) -> None:
+        if not target_id:
+            return
+        answer = self.prompts.ask_engineer_input(self._candidate_title(target_id), None)
+        if answer is None:
+            return
+        statement, notes = answer
+        self._act(lambda: self.session.ask_engineer_structural(target_id, statement, notes), "Saved as engineer input on this proposal.")
+
+    def act_create_model(self) -> None:
+        report = self._act(lambda: self.session.create_structural_model(), "Structural model updated from approved intent.")
+        if report is not None and report.skipped:
+            shown = "\n".join(f"\u2022 {self._candidate_title(cid)}: {why}" for cid, why in report.skipped[:8])
+            self.prompts.info("Some approved intent was not built", f"{len(report.created)} element(s) created. Not built (nothing is invented):\n{shown}")
+
+    def _candidate_title(self, target_id: str) -> str:
+        try:
+            card = self.session.structural_card(("sr:" if target_id.startswith("SR-") else "sc:") + target_id)
+            return card.title
+        except Exception:                                   # noqa: BLE001 - a title is only for a dialog
+            return target_id
+
     def act_enter_height(self, set_id: Optional[str]) -> None:
         if not set_id:
             return
@@ -815,7 +1016,7 @@ class ArchitecturalWorkspace(tk.Frame):
 
     def act_review_observations(self, ids: list, accept: bool) -> None:
         if not ids:
-            self.prompts.info("Select observations", "Select one or more observations (or a category) first.")
+            self.prompts.info("Select observations", "Select one or more observations (or a category) first, or there is nothing left to approve.")
             return
         reason = self.prompts.ask_reason("Approve observations" if accept else "Reject observations",
                                          f"{'Approve' if accept else 'Reject'} {len(ids)} observation(s)? This says the drawing shows them; it says nothing structural. Reason (optional):")
@@ -982,6 +1183,7 @@ class ArchitecturalWorkspace(tk.Frame):
         except WorkflowError as exc:
             self.prompts.error(exc.title, exc.message)
             return False
+        self.chat.reset()
         if not self.session.has_project:
             self.prompts.info("No architectural interpretation", "This project has no interpreted drawing. Choose a drawing to interpret.")
             self.show_import()

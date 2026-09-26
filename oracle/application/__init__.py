@@ -22,11 +22,12 @@ Migration/Notes:
     Nothing here is persisted except through the OracleProject and the optional geometry cache beside a saved project.
 """
 
+from .chat import ChatMessage, StructuralChat
 from .files import DrawingFileInfo, inspect_drawing_file
 from .preview import DrawingPreview, Overlay
 from .session import (
     ActionRefused, ArchitecturalSession, SourceChoiceRequired, STAGE_LABELS, StageEvent, WORKFLOW_STAGES, WorkflowError,
 )
 
-__all__ = ["ActionRefused", "ArchitecturalSession", "DrawingFileInfo", "DrawingPreview", "Overlay", "STAGE_LABELS", "SourceChoiceRequired",
-           "StageEvent", "WORKFLOW_STAGES", "WorkflowError", "inspect_drawing_file"]
+__all__ = ["ActionRefused", "ArchitecturalSession", "ChatMessage", "DrawingFileInfo", "DrawingPreview", "Overlay", "STAGE_LABELS",
+           "SourceChoiceRequired", "StageEvent", "StructuralChat", "WORKFLOW_STAGES", "WorkflowError", "inspect_drawing_file"]

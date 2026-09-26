@@ -74,8 +74,9 @@ class TheStatusBugStaysFixed(unittest.TestCase):
 
     def test_without_a_decision_elevations_are_only_derived(self):
         p = reviewed(drawing_project())
-        establish_levels(p, suggest_elevations(p))
-        self.assertEqual(statuses(p, "L1")["elevation_mm"].status, ValueStatus.DERIVED)
+        with self.assertRaises(ValidationError):
+            establish_levels(p, suggest_elevations(p))
+        self.assertIsNone(p.building)
         self.assertEqual(p.evidence_links, [], "an evidence link needs an engineer decision, so none is created")
 
 
@@ -273,8 +274,9 @@ class FinishedStructuralAndDatumElevations(unittest.TestCase):
 
     def test_claiming_a_type_without_a_decision_leaves_the_claim_assumed(self):
         p = reviewed(drawing_project())
-        establish_levels(p, suggest_elevations(p), elevation_type="finished_floor")
-        self.assertEqual(statuses(p, "GF")["elevation_type"].status, ValueStatus.ASSUMED)
+        with self.assertRaises(ValidationError):                                   # Oracle never creates levels itself (audit C4)
+            establish_levels(p, suggest_elevations(p), elevation_type="finished_floor")
+        self.assertIsNone(p.building)
 
     def test_the_engineer_establishes_a_structural_elevation_separately(self):
         p = with_levels(elevation_type="finished_floor")

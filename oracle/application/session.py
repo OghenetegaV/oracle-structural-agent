@@ -49,10 +49,13 @@ from oracle.core import (
 from oracle.ingestion import DrawingDocument, IngestionError, read_drawing
 from oracle.interpretation import align_view, establish_levels, interpret_document, interpret_into, suggest_elevations
 from oracle.interpretation.layers import block_meaning
+from oracle.structural_intent import build_structural_model, generate_structural_intent
+from oracle.structural_intent import ga as _ga
 from oracle.interpretation.pipeline import STAGES as PIPELINE_STAGES
 
 from . import alignment, guide
 from . import review_models as rm
+from . import structural_review as sr
 from .files import DrawingFileInfo, inspect_drawing_file
 from .preview import DrawingPreview, Overlay, union_box
 
@@ -646,6 +649,142 @@ class ArchitecturalSession:
             self._refuse(exc)
         self.dirty = True
         return clarification
+
+    # ------------------------------------------------------------ structural intent (Phase 4): Oracle proposes, the engineer decides
+
+    def structural_summary(self, source_id=None):
+        return sr.build_summary(self.project, self.source_id(source_id))
+
+    def structural_rows(self, source_id=None) -> list:
+        return sr.build_rows(self.project, self.source_id(source_id))
+
+    def structural_card(self, key: str, source_id=None):
+        return sr.build_card(self.project, self.source_id(source_id), key)
+
+    def structural_overlay(self, selected=None, source_id=None) -> Overlay:
+        return sr.build_overlay(self.project, self.source_id(source_id), selected)
+
+    def generate_structural_candidates(self, source_id=None):
+        """Oracle PROPOSES structural candidates from the approved architecture of ONE source (named, or the only one). Nothing is accepted."""
+        sid = self.source_id(source_id)
+        try:
+            proposal = generate_structural_intent(self.project, sid)
+        except ValidationError as exc:
+            self._refuse(exc)
+        self.dirty = True
+        return proposal
+
+    def generate_ai_structural_framing(self, source_id=None):
+        """Oracle asks Claude to suggest a preliminary framing (columns, beams, slab panels), instead of the mechanical grid-crossing engine.
+        One option, clearly labelled `ga_group="AI"`, registered through the same gate as every other proposal. Refuses if this source already
+        has ANY GA proposal (deterministic or AI) on record, exactly like generate_preliminary_ga. Raises ActionRefused if no API key is
+        configured (oracle.adapters.claude_client.ClaudeUnavailable) or if Claude could not be reached."""
+        from oracle.adapters.claude_client import ClaudeUnavailable
+        from oracle.adapters.claude_structural_provider import ClaudeGAProvider
+
+        sid = self.source_id(source_id)
+        if any(c.source_id == sid and c.ga_group for c in self.project.structural_candidates):
+            self._refuse(ValidationError(f"{sid} already has preliminary framing proposals on record; reject them first before generating again."))
+        try:
+            approved = self.project.approved_architecture(sid)
+        except ValidationError as exc:
+            self._refuse(exc)
+        try:
+            result = ClaudeGAProvider().propose(approved, sid)
+        except ClaudeUnavailable as exc:
+            self._refuse(exc)
+        except RuntimeError as exc:
+            self._refuse(exc)
+        all_candidates = result.panels + [c for o in result.options for c in o.candidates]
+        all_relationships = [r for o in result.options for r in o.relationships] + result.panel_relationships
+        if all_candidates:
+            try:
+                self.project.add_structural_proposals(all_candidates, all_relationships)
+            except ValidationError as exc:
+                self._refuse(exc)
+        self.dirty = True
+        return result
+
+    def generate_preliminary_ga(self, source_id=None, *, ai=None):
+        """Oracle PROPOSES a preliminary GA (two framing options, plus slab panels) from the approved architecture of ONE source. Nothing is
+        accepted; refuses if this source already has GA proposals on record (see oracle.structural_intent.ga.generate_preliminary_ga)."""
+        sid = self.source_id(source_id)
+        try:
+            result = _ga.generate_preliminary_ga(self.project, sid, ai=ai)
+        except ValidationError as exc:
+            self._refuse(exc)
+        self.dirty = True
+        return result
+
+    def decide_structural(self, candidate_id: str, outcome: str, *, condition=None, role=None, attributes=None, note: str = ""):
+        """The engineer accepts, rejects or modifies a proposal: one recorded engineer decision about that proposal."""
+        try:
+            c = self.project.get_candidate(candidate_id)
+            verb = {"accept": "Accepted", "reject": "Rejected", "modify": "Modified"}[outcome]
+            detail = ""
+            if outcome == "modify":
+                detail = f" as {role or c.role}" + (f", {condition}" if condition else "")
+            elif condition and outcome == "accept":
+                detail = f" as {condition}"
+            decision = self._decision(Target.structural(candidate_id), f"{verb} the proposed {c.kind.value.replace('_', ' ')} {candidate_id}{detail}", note)
+            return self.project.decide_candidate(candidate_id, decision, outcome, role=role, condition=condition, attributes=attributes, reason=note or None)
+        except (ValidationError, KeyError) as exc:
+            self._refuse(exc)
+        finally:
+            self.dirty = True
+
+    def structural_group_size(self, label: str) -> int:
+        return len(sr.group_rows(self.project, self.source_id(None), label))
+
+    def decide_structural_group(self, label: str, *, condition=None, note: str = "") -> int:
+        """Accept Oracle's leading reading for every row still open in one group: one recorded engineer decision PER proposal (never one decision for
+        many), each about that very proposal. Returns how many were decided."""
+        sid = self.source_id(None)
+        keys = [r.key[3:] for r in sr.group_rows(self.project, sid, label)]
+        if not keys:
+            raise ActionRefused("Nothing in this group is waiting for a decision.")
+        done = 0
+        for candidate_id in keys:
+            try:
+                self.decide_structural(candidate_id, "accept", condition=condition, note=note or "Accepted together with the group.")
+                done += 1
+            except ActionRefused:
+                continue
+        return done
+
+    def decide_structural_relationship(self, relationship_id: str, outcome: str, note: str = ""):
+        try:
+            r = self.project.get_relationship(relationship_id)
+            decision = self._decision(Target.structural(relationship_id), f"{'Accepted' if outcome == 'accept' else 'Rejected'} the proposed {r.relation.value} "
+                                      f"{relationship_id}" + (f" ({r.subtype.replace('_', ' ')})" if r.subtype else ""), note)
+            return self.project.decide_relationship(relationship_id, decision, outcome)
+        except ValidationError as exc:
+            self._refuse(exc)
+        finally:
+            self.dirty = True
+
+    def ask_engineer_structural(self, target_id: str, statement: str, notes: str = ""):
+        """Ask Engineer on a structural proposal: the words are kept verbatim (author, time, target) and attached to it; the proposal is not changed."""
+        statement = (statement or "").strip()
+        if not statement:
+            raise ActionRefused("Write what Oracle should understand.")
+        decision = self._decision(Target.structural(target_id), statement, notes)
+        try:
+            clarification = self.project.structural_input(target_id, decision, statement, notes)
+        except ValidationError as exc:
+            self._refuse(exc)
+        self.dirty = True
+        return clarification
+
+    def create_structural_model(self, source_id=None):
+        """Create BuildingModel elements ONLY from engineer-approved intent that carries every engineer-supplied value the model needs."""
+        sid = self.source_id(source_id)
+        try:
+            report = build_structural_model(self.project, sid)
+        except ValidationError as exc:
+            self._refuse(exc)
+        self.dirty = True
+        return report
 
     # ------------------------------------------------------------ the calmer review: what to show
 

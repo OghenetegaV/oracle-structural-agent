@@ -40,7 +40,7 @@ The canvas has two read-only renderings:
 
 This is a rendering choice driven by Oracle's own layer/block classification. Nothing is deleted from the drawing, the project or the provenance,
 and neither view can change the source file. The canvas keeps a reserved, empty **structural overlay** layer (above the linework, below the
-selection) so slab panels, slab openings, supports and span directions can be shown cleanly by a later phase; nothing generates them now.
+selection). Phase 4 draws Oracle's structural proposals and the engineer's approved intent on it (see below).
 
 ### View Actions (per view)
 
@@ -90,6 +90,25 @@ oracle/core/                the domain model (schema 0.5.0)
 
 `oracle.ui` imports `oracle.application` only; nothing below imports `oracle.ui` (both enforced by tests).
 
+## Structural Intent (Phase 4)
+
+The review screen has a third list, **Structural**, and a stage strip above the cards: *Drawing › Architectural review › Structural review › Structural intent*.
+Structural mode is reached once the engineer has approved the architecture; until then, or before anything is proposed, the card offers one step:
+**Propose structural candidates**. Nothing becomes structure until it is accepted.
+
+- **The list** groups what needs a decision (Columns, Walls, Slabs, Stairs, Openings, Transfers and continuity). Competing readings of the same thing
+  (for example a wall as structural or as architectural only) are one row. Informational suggestions (supports, continuity that raises no question) are not rows;
+  they are in Evidence & Details.
+- **The card** answers: what did Oracle see, why does it think so, and what evidence is behind it (in that order, expandable), then Accept, Modify..., Reject,
+  Ask Engineer and Review evidence. Confidence is worded, not a number. Accept asks for the condition (existing, retained, new, demolished, unknown);
+  Modify also asks for the role and any section or thickness. Ask Engineer takes free text and records it against the proposal without deciding it.
+- **The canvas** keeps the clean structural rendering. Proposals are dashed amber, approved intent solid green, the engineer's own input blue, all on the reserved
+  overlay above the linework; Original Drawing still shows everything.
+- **Create structural model from approved intent** appears only when something is approved. It creates elements only where the engineer supplied the values,
+  and says what it did not build and why.
+
+See [PHASE_4_STRUCTURAL_INTENT.md](PHASE_4_STRUCTURAL_INTENT.md).
+
 ## Limitations
 
 - The structural filter follows Oracle's layer/block classification: on a drawing with unclassifiable layer names, some clutter may remain (use the
@@ -97,4 +116,4 @@ oracle/core/                the domain model (schema 0.5.0)
 - Alignment picks are on the visible drawing; the reference plan's own alignment frame is used as the building frame.
 - Split is by a straight vertical/horizontal line, not a drawn region.
 - No undo: a decision is corrected by a later decision (the history is kept).
-- Slab panels, supports and span directions are not created; only their overlay layer is reserved.
+- Structural proposals are heuristic and limited to what the approved architecture carries (see the Phase 4 document); grid axes, per-wall geometry and separated beams are not available to them.

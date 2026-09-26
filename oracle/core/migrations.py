@@ -119,7 +119,29 @@ def _0_4_0_to_0_5_0(data: dict) -> dict:
     return data
 
 
-MIGRATIONS = {"0.1.0": _0_1_0_to_0_2_0, "0.2.0": _0_2_0_to_0_3_0, "0.3.0": _0_3_0_to_0_4_0, "0.4.0": _0_4_0_to_0_5_0}
+def _0_5_0_to_0_6_0(data: dict) -> dict:
+    """0.6.0 adds the structural-intent registries (Oracle's proposals and the engineer's decisions about them). A project written before it has none:
+    nothing is migrated into a structural conclusion."""
+    present = [k for k in ("structural_candidates", "structural_relationships") if k in data]
+    if present:  # a 0.5.0 file cannot have these; overwriting them would silently discard data
+        raise ValidationError(f"A schema 0.5.0 project has unknown field(s): {present}.")
+    data["structural_candidates"] = []
+    data["structural_relationships"] = []
+    data["schema_version"] = "0.6.0"
+    return data
+
+
+def _0_6_0_to_0_7_0(data: dict) -> dict:
+    """0.7.0 adds two OPTIONAL fields to structural candidates and relationships (`proposed_attributes`: Oracle's suggested, unconfirmed preliminary
+    values -- a default size, a proposed slab classification or load; and `ga_group`: which preliminary GA framing option a proposal belongs to).
+    A 0.6.0 project has neither: every existing candidate and relationship is left exactly as it was, with both fields simply absent (their loader
+    default applies -- {} and None), never invented."""
+    data["schema_version"] = "0.7.0"
+    return data
+
+
+MIGRATIONS = {"0.1.0": _0_1_0_to_0_2_0, "0.2.0": _0_2_0_to_0_3_0, "0.3.0": _0_3_0_to_0_4_0, "0.4.0": _0_4_0_to_0_5_0, "0.5.0": _0_5_0_to_0_6_0,
+             "0.6.0": _0_6_0_to_0_7_0}
 
 
 def migrate(data: Mapping[str, Any]) -> dict:

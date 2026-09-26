@@ -57,7 +57,8 @@ from oracle.ingestion import DrawingDocument, read_drawing
 from .alignment import alignment_candidates, grid_label_positions, view_geometry
 from .layers import LayerConfig, classify_layers
 from .naming import LevelNamer, classify_title, level_display_name, level_id_for, level_sort_key
-from .observations import plan_observations, vertical_observations
+from .observations import vertical_observations
+from .recognizers import recognize_plan
 from .reconcile import reconcile
 from .segmentation import dominant_rotation, segment
 from .units import detect_units
@@ -366,7 +367,7 @@ def _analyse_views(b, views, layer_class, layer_conf, namer, factor, unit_altern
         for level, value, t in v.get("ffl", []):
             v.setdefault("ffl_rows", []).append((level, value))
         if v["type"] not in _SKIP_OBSERVATIONS:
-            specs = plan_observations(region, layer_class, layer_conf, factor)
+            specs = recognize_plan(region, layer_class, layer_conf, factor, plan=v["type"] == ViewType.FLOOR_PLAN)
             if v["type"] in (ViewType.SECTION, ViewType.ELEVATION):
                 specs += vertical_observations(v["findings"])
             for s in specs:
@@ -653,10 +654,11 @@ def establish_levels(project: OracleProject, elevations_mm: Mapping[str, float],
     are (`finished_floor`, `structural`, `datum`; the default `unspecified` claims nothing); claiming one without a decision
     leaves that claim ASSUMED. The STRUCTURAL elevation is never derived from a finished one: unless the type is structural
     it stays unestablished and a warning says so."""
-    if decision is not None:
-        if decision.source != DecisionSource.ENGINEER or decision.status != DecisionStatus.ACCEPTED or decision.field is not None:
-            raise ValidationError("Levels are established by an accepted engineer decision that is not a field change.")
-        project._check_new_decision(decision)
+    if decision is None:
+        raise ValidationError("Levels are established only by an engineer decision: Oracle may suggest elevations (suggest_elevations) but never creates levels itself.")
+    if decision.source != DecisionSource.ENGINEER or decision.status != DecisionStatus.ACCEPTED or decision.field is not None:
+        raise ValidationError("Levels are established by an accepted engineer decision that is not a field change.")
+    project._check_new_decision(decision)
     arch = project.architecture_of(source_id) if source_id else project.architecture
     ordered = sorted(elevations_mm.items(), key=lambda kv: kv[1])
     titles: dict = {}

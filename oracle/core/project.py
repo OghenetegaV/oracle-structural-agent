@@ -55,7 +55,9 @@ from .. import __version__ as ORACLE_VERSION
 from dataclasses import replace as dataclass_replace
 
 from . import approved as _approved
+from . import approved_intent as _approved_intent
 from . import clarifications as _clarifications
+from . import structural_ops as _structural_ops
 from . import resolution as _resolution
 from . import trace as _trace
 from .architecture import (
@@ -64,6 +66,7 @@ from .architecture import (
 )
 from .building import BuildingModel, Level
 from .clarifications import EngineerClarification
+from .structural import StructuralCandidate, StructuralRelationship
 from .evidence import EvidenceLink, EvidenceRelation
 from .level_changes import plan_level_change
 from .common import (
@@ -82,6 +85,7 @@ from .value_status import ENGINEER_STATUSES, ValueStatus, ValueStatusRecord
 # A backing engineer decision may have been superseded since; that is history, not invalidity.
 _BACKING_STATUSES = (DecisionStatus.ACCEPTED, DecisionStatus.SUPERSEDED)
 _RECOMMENDER_SOURCES = (DecisionSource.ORACLE, DecisionSource.AI_ASSISTANT)
+_SEVERITIES_ENGINEER_ONLY = (IssueSeverity.ERROR, IssueSeverity.BLOCKING)
 
 
 class OracleProject:
@@ -107,6 +111,8 @@ class OracleProject:
         self._architectures: dict = {}          # source id -> ArchitecturalInterpretation
         self._evidence_links: dict = {}
         self._clarifications: dict = {}
+        self._structural_candidates: dict = {}
+        self._structural_relationships: dict = {}
         self._provenance_seq = 0
 
     @classmethod
@@ -121,7 +127,10 @@ class OracleProject:
     @property
     def architecture(self) -> Optional[ArchitecturalInterpretation]:
         """The first (usually the only) architectural interpretation, or None. With several sources use
-        `architectures` or `architecture_of(source_id)`."""
+        `architectures` or `architecture_of(source_id)`: with several sources this REFUSES to guess."""
+        if len(self._architectures) > 1:
+            raise ValidationError("This project has several drawing sources; name one (architecture_of(source_id)): "
+                                  f"{sorted(self._architectures)}.")
         return next(iter(self._architectures.values()), None)
 
     @property
@@ -526,6 +535,8 @@ class OracleProject:
     def resolve_issue(self, issue_id: str, resolution: str, decision_id: Optional[str] = None) -> None:
         if decision_id is not None:
             self.get_decision(decision_id)
+            if self.get_issue(issue_id).severity in _SEVERITIES_ENGINEER_ONLY:
+                self._require_engineer_decision(decision_id, f"resolving {issue_id}")
         self.get_issue(issue_id).resolve(resolution, decision_id)
         self.touch()
 
@@ -574,8 +585,14 @@ class OracleProject:
         return list(self._value_status.values())
 
     def set_value_status(self, record: ValueStatusRecord) -> ValueStatusRecord:
-        """Record (or replace) the current status of one value."""
+        """Record (or replace) the current status of one value. A value that was only ASSUMED or INFERRED cannot be relabelled as source, derived or calculated without provenance or an engineer decision."""
         self._check_value_status(record)
+        previous = self._value_status.get(record.key)
+        if (previous is not None and previous.status in (ValueStatus.ASSUMED, ValueStatus.INFERRED)
+                and record.status in (ValueStatus.SOURCE, ValueStatus.DERIVED, ValueStatus.CALCULATED)
+                and not record.provenance_ids and not record.decision_id):
+            raise ValidationError(f"{record.field} of {record.target.id} is {previous.status.value}: it cannot become {record.status.value} "
+                                  "without provenance or an engineer decision.")
         self._value_status[record.key] = record
         self.touch()
         return record
@@ -786,6 +803,59 @@ class OracleProject:
         structural side to consume. See oracle.core.approved."""
         return _approved.approved_architecture(self, source_id)
 
+    # ---- structural intent (Phase 4): proposals, engineer decisions, the approved projection ----
+
+    @property
+    def structural_candidates(self) -> list:
+        return list(self._structural_candidates.values())
+
+    @property
+    def structural_relationships(self) -> list:
+        return list(self._structural_relationships.values())
+
+    def get_candidate(self, candidate_id: str) -> StructuralCandidate:
+        try:
+            return self._structural_candidates[candidate_id]
+        except KeyError:
+            raise ValidationError(f"Unknown structural candidate {candidate_id!r}.") from None
+
+    def get_relationship(self, relationship_id: str) -> StructuralRelationship:
+        try:
+            return self._structural_relationships[relationship_id]
+        except KeyError:
+            raise ValidationError(f"Unknown structural relationship {relationship_id!r}.") from None
+
+    def alternatives_of(self, candidate_id: str) -> list:
+        """The other readings of the same evidence (candidates sharing its group), whatever their status."""
+        c = self.get_candidate(candidate_id)
+        return [o for o in self._structural_candidates.values() if c.group_id and o.group_id == c.group_id and o.id != c.id]
+
+    def add_structural_proposals(self, candidates: list, relationships: Optional[list] = None) -> None:
+        """Register what Oracle PROPOSES. Nothing arrives decided; nothing here touches the BuildingModel."""
+        _structural_ops.add_proposals(self, list(candidates), list(relationships or ()))
+
+    def decide_candidate(self, candidate_id: str, decision: EngineeringDecision, outcome: str, **changes) -> StructuralCandidate:
+        """The engineer accepts, rejects or modifies a proposal (`outcome`). See oracle.core.structural_ops."""
+        return _structural_ops.decide_candidate(self, candidate_id, decision, outcome, **changes)
+
+    def decide_relationship(self, relationship_id: str, decision: EngineeringDecision, outcome: str) -> StructuralRelationship:
+        return _structural_ops.decide_relationship(self, relationship_id, decision, outcome)
+
+    def add_engineer_candidate(self, decision: EngineeringDecision, kind, role: str, statement: str, source_id: str, **details) -> StructuralCandidate:
+        """The engineer states structural intent Oracle did not propose; it rests on their own recorded words."""
+        return _structural_ops.add_engineer_candidate(self, decision, kind, role, statement, source_id, **details)
+
+    def structural_input(self, target_id: str, decision: EngineeringDecision, statement: str, notes: Optional[str] = None) -> EngineerClarification:
+        """Ask Engineer on a proposal: the engineer's words are kept verbatim and attached to it; the proposal is not changed."""
+        return _structural_ops.record_input(self, target_id, decision, statement, notes)
+
+    def realise_candidate(self, candidate_id: str, element_id: str) -> None:
+        _structural_ops.realise(self, candidate_id, element_id)
+
+    def approved_structural_intent(self, source_id: Optional[str] = None):
+        """The read-only projection of what an engineer has approved as structural intent (see oracle.core.approved_intent)."""
+        return _approved_intent.approved_structural_intent(self, source_id)
+
     # ---- engineer clarifications (free-form engineer input) ----
 
     @property
@@ -897,6 +967,8 @@ class OracleProject:
                                                    f"{': ' + v.title if v.title else ''}) has not been reviewed."))
         for s in self.open_interpretation_sets():
             result.blockers.append(Blocker(BlockerKind.OPEN_INTERPRETATION, s.id, s.question))
+        for ref, message in _structural_ops.open_required(self):
+            result.blockers.append(Blocker(BlockerKind.STRUCTURAL_DECISION, ref, message))
         for r in self.values_with_status(ValueStatus.ASSUMED):
             ref = f"{r.target.scope.value} {r.target.id}.{r.field}"
             result.blockers.append(Blocker(BlockerKind.ASSUMED_VALUE, ref, f"{ref} is an unconfirmed assumption."))
@@ -922,6 +994,10 @@ class OracleProject:
             if self._arch_holding(target.id) is None:
                 raise ValidationError(f"{what.capitalize()} targets unknown architectural object {target.id!r}.")
             return
+        if target.scope == TargetScope.STRUCTURAL:
+            if target.id not in self._structural_candidates and target.id not in self._structural_relationships:
+                raise ValidationError(f"{what.capitalize()} targets unknown structural proposal {target.id!r}.")
+            return
         if building is None:
             raise ValidationError(f"{what.capitalize()} targets {target.scope.value} {target.id!r} but the "
                                   "project has no building model yet.")
@@ -933,7 +1009,7 @@ class OracleProject:
     def _check_field(self, target: Target, field: Optional[str], what: str) -> None:
         """A field must be a real property of the target object, or the reserved 'geometry' (its position
         or shape as a whole). Only the first segment of a dotted path is checked."""
-        if field is None:
+        if field is None or target.scope == TargetScope.STRUCTURAL:
             return
         first = field.split(".")[0]
         if first != "geometry" and first not in self._object_dict(self._building, target):
@@ -989,6 +1065,7 @@ class OracleProject:
                 seen_alternatives.add(a.id)
         _resolution.check_resolutions(self)
         _clarifications.check_clarifications(self)
+        _structural_ops.check_all(self)
 
     def _check_decision(self, d: EngineeringDecision) -> None:
         if d.superseded_by is not None and d.superseded_by not in self._decisions:
@@ -1072,6 +1149,8 @@ class OracleProject:
             "architectures": [a.to_dict() for a in self._architectures.values()],
             "evidence_links": [l.to_dict() for l in self._evidence_links.values()],
             "clarifications": [c.to_dict() for c in self._clarifications.values()],
+            "structural_candidates": [c.to_dict() for c in self._structural_candidates.values()],
+            "structural_relationships": [r.to_dict() for r in self._structural_relationships.values()],
         }
 
     @classmethod
@@ -1079,7 +1158,8 @@ class OracleProject:
         data = migrate(data)  # refuses unknown versions; upgrades older ones without inventing content
         check_keys(data, required={"schema_version", "project_id", "name", "engineer", "created_at", "modified_at",
                                    "decisions", "issues", "provenance", "value_status", "interpretations",
-                                   "architectures", "evidence_links", "clarifications"},
+                                   "architectures", "evidence_links", "clarifications", "structural_candidates",
+                                   "structural_relationships"},
                    optional={"oracle_version", "description", "client", "location", "design_basis", "building"},
                    where="project")
         project = cls(data["project_id"], data["name"], data["engineer"], description=data.get("description"),
@@ -1097,6 +1177,12 @@ class OracleProject:
             if arch.drawing.id in project._architectures:
                 raise ValidationError(f"Duplicate drawing source {arch.drawing.id!r}.")
             project._architectures[arch.drawing.id] = arch
+        candidates = [StructuralCandidate.from_dict(c) for c in data["structural_candidates"]]
+        relationships = [StructuralRelationship.from_dict(r) for r in data["structural_relationships"]]
+        check_unique_ids((c.id for c in candidates), "structural candidate id")
+        check_unique_ids((r.id for r in relationships), "structural relationship id")
+        project._structural_candidates = {c.id: c for c in candidates}
+        project._structural_relationships = {r.id: r for r in relationships}
         clarifications = [EngineerClarification.from_dict(c) for c in data["clarifications"]]
         check_unique_ids((c.id for c in clarifications), "clarification id")
         project._clarifications = {c.id: c for c in clarifications}
@@ -1137,7 +1223,9 @@ class OracleProject:
         return cls.from_dict(data)
 
     def save(self, path: Union[str, Path]) -> None:
-        """Write atomically (temp file then replace) so a crash never leaves a half-written project."""
+        """Write atomically (temp file then replace) so a crash never leaves a half-written project. The project is validated first: a state that
+        load() would refuse (an edited decision, a forged link ...) is never written."""
+        self.validate()
         path = Path(path)
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(self.to_json(), encoding="utf-8", newline="\n")

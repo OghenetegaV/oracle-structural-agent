@@ -104,10 +104,10 @@ class EngineeringIssue:
             raise ValidationError(f"Issue {self.id}: related objects must be Targets.")
         if self.status != IssueStatus.OPEN and not self.resolution:
             raise ValidationError(f"Issue {self.id}: a {self.status.value} issue needs a resolution note.")
-        if (self.status == IssueStatus.ACCEPTED and self.severity in _SEVERITIES_NEEDING_DECISION_TO_ACCEPT
+        if (self.status in (IssueStatus.ACCEPTED, IssueStatus.RESOLVED) and self.severity in _SEVERITIES_NEEDING_DECISION_TO_ACCEPT
                 and self.decision_id is None):
             raise ValidationError(
-                f"Issue {self.id}: accepting a {self.severity.value} issue requires the engineer decision that accepts it.")
+                f"Issue {self.id}: closing a {self.severity.value} issue ({self.status.value}) requires the engineer decision that closes it.")
 
     @property
     def is_open(self) -> bool:

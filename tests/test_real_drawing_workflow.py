@@ -26,6 +26,7 @@ import unittest
 from pathlib import Path
 
 from oracle.application import ArchitecturalSession
+from oracle.core import OracleProject
 from oracle.ingestion import find_oda_converter
 from tests.tiers import tier
 
@@ -118,6 +119,31 @@ class RealDrawingThroughTheWorkflow(unittest.TestCase):
         finally:
             root.destroy()
             gc.collect()
+
+    def test_structural_intent_can_be_proposed_from_the_real_drawing_and_stays_a_proposal(self):
+        """Phase 4 on the real drawing: proposals only, from approved architecture, none of them decided, none in the BuildingModel."""
+        copy = ArchitecturalSession(engineer="Test Engineer")
+        copy.project = OracleProject.from_dict(self.session.project.to_dict())             # do not disturb the shared session
+        copy.documents, copy.source_paths = dict(self.session.documents), dict(self.session.source_paths)
+        arch = copy.project.architecture
+        plans = [v.id for v in arch.views if v.view_type.value == "floor_plan" and v.variant is None]
+        copy.review_views(plans, accept=True, reason="test")
+        copy.review_observations([o.id for o in arch.observations if o.view_id in plans], accept=True, reason="test")
+        started = time.time()
+        proposal = copy.generate_structural_candidates()
+        self.assertLess(time.time() - started, 30)                                           # deterministic and cheap: no drawing is reread
+        cands = copy.project.structural_candidates
+        self.assertGreater(len(cands), 20)
+        self.assertEqual({c.status.value for c in cands}, {"proposed"})
+        self.assertEqual([c for c in cands if c.attributes], [])                            # nothing was sized
+        self.assertIsNone(copy.project.building)                                             # nothing reached the BuildingModel
+        self.assertEqual(copy.project.approved_structural_intent().items, ())
+        self.assertGreater(len(copy.structural_rows()), 5)
+        saved = copy.save_project(Path(self.tmp.name) / "structural.oracle.json")
+        again = ArchitecturalSession()
+        again.open_project(saved)
+        self.assertEqual(again.project.to_dict(), copy.project.to_dict())
+        self.assertEqual(sha(DWG), self.hash_before)
 
     def test_saving_and_reopening_keeps_everything_without_reinterpreting(self):
         s = self.session

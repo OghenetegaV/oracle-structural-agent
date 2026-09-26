@@ -1,5 +1,7 @@
 # Phase 3.5 final architecture audit (before Phase 4)
 
+> **Update (Phase 4):** the bypasses and gaps this audit found (C1-C4, the silent first-source choices, level-key validity) were closed as the first step of Phase 4; see [PHASE_4_STRUCTURAL_INTENT.md](PHASE_4_STRUCTURAL_INTENT.md). The text below is the audit as written.
+
 Method: every claim below was checked by reading the code and by running a probe or a test against it (probe script results are quoted). Nothing was
 changed in production code by this audit. Findings that need a decision or a fix are collected in section 8 as **blockers / recommended pre-Phase-4 fixes**.
 

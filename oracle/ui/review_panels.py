@@ -309,11 +309,21 @@ class ReviewPanels(ttk.Notebook):
         frame.pack(fill="both", expand=True, padx=8, pady=2)
         self.obs_tree.bind("<<TreeviewSelect>>", lambda e: self._on_obs_selected())
         self._buttons(f, [("Approve selected", lambda: self.ws.act_review_observations(self.selected_observation_ids(), True), True),
+                          ("Approve all shown", lambda: self.ws.act_review_observations(self.pending_observation_ids(), True), False),
                           ("Reject selected", lambda: self.ws.act_review_observations(self.selected_observation_ids(), False), False),
                           ("Approve proposed reading", lambda: self.ws.act_approve_hint(self.selected_observation_ids()), False),
                           ("Ask Engineer…", lambda: self.ws.act_ask_engineer(self._first_observation()), False)]).pack(fill="x", padx=8, pady=4)
         self.obs_detail = readonly_text(f, height=4, font=theme.SMALL)
         self.obs_detail.pack(fill="x", padx=8, pady=(0, 8))
+
+    def pending_observation_ids(self) -> list:
+        """Every observation listed (respecting the view filter) that the engineer has not yet approved or rejected. Rejected ones stay rejected."""
+        ids = []
+        for cat in self.obs_tree.get_children():
+            for iid in self.obs_tree.get_children(cat):
+                if not {"approved", "rejected"} & set(self.obs_tree.item(iid, "tags")):
+                    ids.append(iid)
+        return ids
 
     def selected_observation_ids(self) -> list:
         ids = []

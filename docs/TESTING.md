@@ -8,12 +8,12 @@ loaded, and `python -m tests all` runs every one.
 
 | I want | Command | Tiers | Tests | Typical time |
 |---|---|---|---|---|
-| **The everyday suite** (default) | `python -m unittest discover -s tests -t .` | unit + integration | 610 | ~15-45 s |
-| The fastest inner loop | `python -m tests unit` | unit | 250 | ~1.2 s |
-| Integration only | `python -m tests integration` | integration | 360 | ~17-45 s |
-| **The real architectural drawing** | `python -m tests slow` | slow | 22 | ~80 s (up to ~3 min on a loaded machine) |
-| Everything except release-only | `python -m tests full` | unit + integration + slow | 632 | ~1.5-2 min |
-| **Complete regression** (before a release) | `python -m tests all` | every tier | 633 | ~1.5-3 min |
+| **The everyday suite** (default) | `python -m unittest discover -s tests -t .` | unit + integration | 895 | ~15-45 s |
+| The fastest inner loop | `python -m tests unit` | unit | 356 | ~1.2 s |
+| Integration only | `python -m tests integration` | integration | 539 | ~17-45 s |
+| **The real architectural drawing** | `python -m tests slow` | slow | 23 | ~80 s (up to ~3 min on a loaded machine) |
+| Everything except release-only | `python -m tests full` | unit + integration + slow | 918 | ~1.5-2 min |
+| **Complete regression** (before a release) | `python -m tests all` | every tier | 919 | ~1.5-3 min |
 | See what is in each tier | `python -m tests --list` | | | |
 | The slowest tests of a run | `python -m tests dev --durations 15` | | | |
 
@@ -55,9 +55,9 @@ to give a single test a different tier from its class). If you are unsure, use `
 
 | Tier | Tests | Class |
 |---|---|---|
-| unit | 250 | test_application_unit (13), test_building (17), test_decisions_issues (16), test_design_basis (10), test_elements (13), test_interpretations (16), test_project (11), test_provenance_status (17), test_decision_authority (27), test_naming_and_layers (23), test_migration_readiness: MigrationTests, ReadinessTests, MigrationFrom020Tests (22), test_architecture_core: Validation, Frames, RoundTrips, InsideAProject (26), test_boundary_and_schema: CoreHasNoCadVocabulary, MigrationFrom030 (14), test_view_analysis: Reconciliation (9), test_resolution_effects: EffectsAreStrictlyValidated (2), test_tiers (14) |
-| integration | 360 | test_application_workflow (21), test_ui_workspace (24: Tk workspace on a hidden root with scripted dialogs, and the wizard's start/open/close), test_interpretation_scenarios (62), test_engineer_review (22), test_levels_hardening (30), test_evidence_trace_projection (37), test_resolution_effects: the other 7 classes (31), test_boundary_and_schema: the other 4 classes (22), test_view_analysis: Segmentation, VerticalEvidence, Alignment (19), test_ingestion_and_units: ReadingDxf, Arcs, Refusals, UnitDetection (20), test_adapter_legacy_ga (43), test_adapter_evidence (22), test_generate_test_dwg (3), test_migration_readiness: CoreIndependenceTests (2), test_architecture_core: CoreStaysIndependent (2) |
-| slow | 22 | test_real_architectural_drawing.RealSquashCourtDrawing (16), test_real_drawing_workflow.RealDrawingThroughTheWorkflow (6: the real drawing through the application service, the canvas and save/reopen) |
+| unit | 356 | test_application_unit (13), test_building (17), test_decisions_issues (16), test_design_basis (10), test_elements (13), test_interpretations (16), test_project (11), test_provenance_status (17), test_decision_authority (27), test_naming_and_layers (23), test_migration_readiness: MigrationTests, ReadinessTests, MigrationFrom020Tests (22), test_architecture_core: Validation, Frames, RoundTrips, InsideAProject (26), test_boundary_and_schema: CoreHasNoCadVocabulary, MigrationFrom030 (14), test_view_analysis: Reconciliation (9), test_resolution_effects: EffectsAreStrictlyValidated (2), test_tiers (14), Phase 4: test_structural_intent_unit (28: closed audit bypasses, 0.5.0 migration, the proposal engine, vocabulary and records), test_wall_and_grid_geometry (18: wall pairing, grid axes, and the engine's use of them), test_observation_recognizers (9: the recognizer abstraction, and that stair/handrail linework is never proposed), Phase 4B: test_ga_generation (30: slab-case classification, column-site synthesis, two options, support conditions, defaults, proposed-attribute validation) |
+| integration | 539 | test_application_workflow (21), test_structural_intent_lifecycle (61: lifecycle, forged files, projection, builder, multi-source, evidence, fresh process), test_ga_lifecycle (23: GA registration, engineer authority, provenance, readiness, forgery, the AI-provider boundary, fresh process), test_ui_workspace (71, incl. 18 for structural intent: Tk workspace on a hidden root with scripted dialogs, and the wizard's start/open/close), test_interpretation_scenarios (62), test_engineer_review (22), test_levels_hardening (30), test_evidence_trace_projection (37), test_resolution_effects: the other 7 classes (31), test_boundary_and_schema: the other 4 classes (22), test_view_analysis: Segmentation, VerticalEvidence, Alignment (19), test_ingestion_and_units: ReadingDxf, Arcs, Refusals, UnitDetection (20), test_adapter_legacy_ga (43), test_adapter_evidence (22), test_generate_test_dwg (3), test_migration_readiness: CoreIndependenceTests (2), test_architecture_core: CoreStaysIndependent (2) |
+| slow | 23 | test_real_architectural_drawing.RealSquashCourtDrawing (16), test_real_drawing_workflow.RealDrawingThroughTheWorkflow (7, incl. structural intent proposed from the real drawing: the real drawing through the application service, the canvas and save/reopen) |
 | release | 1 | test_ingestion_and_units.ReadingDwg |
 
 Run `python -m tests --list` for the exact per-class table.
@@ -70,10 +70,10 @@ Measured on the development machine (Windows, Python 3.14, ODA File Converter 27
 |---|---|---|
 | **Before tiers**: the only command ran everything (555 tests) | 555 | 40 s when the machine was idle; 48 s measured with per-test timing |
 | Same everything today (`all`, 569 tests: the 555 plus 14 tests of the tier mechanism) | 569 | 61 s |
-| **Default (dev)**: unit + integration | 610 | 15 s before the interface phase; 17-45 s now (the Tk tests add about 7 s; the rest is machine load) |
-| unit | 250 | **1.2 s** |
-| integration only | 360 | 16-45 s |
-| slow: the real drawing (+ the interface workflow on it) | 22 | 78 s |
+| **Default (dev)**: unit + integration | 812 | 15 s before the interface phase; 17-45 s now (the Tk tests add about 7 s; the rest is machine load) |
+| unit | 356 | **1.2 s** |
+| integration only | 539 | 18-95 s |
+| slow: the real drawing (+ the interface workflow on it) | 23 | 93 s |
 | release | 1 | 0.5 s |
 
 The real drawing's time depends heavily on free memory: with the machine under memory pressure (AutoCAD plus a concurrent run) the same tests took 2-3 minutes. The

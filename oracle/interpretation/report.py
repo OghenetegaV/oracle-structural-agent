@@ -33,9 +33,15 @@ from oracle.core import IssueSeverity, OracleProject, ViewType
 
 
 def render_report(project: OracleProject, *, max_lines_per_section: int = 60) -> str:
+    if len(project.architectures) > 1:                         # several sources: each is reported in full, none is preferred
+        return "\n\n".join(_render_source(project, a, max_lines_per_section) for a in project.architectures)
     arch = project.architecture
     if arch is None:
         return "No architectural interpretation in this project."
+    return _render_source(project, arch, max_lines_per_section)
+
+
+def _render_source(project: OracleProject, arch, max_lines_per_section: int) -> str:
     out = []
     add = out.append
     d = arch.drawing

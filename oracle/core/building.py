@@ -42,6 +42,7 @@ from .common import (
 from .elements import (
     ELEMENT_CLASSES, Beam, Column, ElementKind, Foundation, Opening, Slab, Stair, StructuralElement, Wall,
 )
+from .architecture import check_level_key
 from .geometry import Point2D
 
 # Elevation difference to the next level must match a declared storey height to within this.
@@ -181,8 +182,13 @@ def _check_levels(levels: Iterable[Level]) -> None:
     """Whole-list level checks: unique ids/names/elevations, and declared storey heights that
     agree with the elevation step to the next level."""
     ordered = sorted(levels, key=lambda lv: lv.elevation_mm)
-    seen_ids, seen_names = set(), set()
+    seen_ids, seen_names, seen_keys = set(), set(), set()
     for lv in ordered:
+        if lv.key is not None:                          # the interpretation key must be a valid one and name exactly one level
+            check_level_key(lv.key, f"key of level {lv.id!r}")
+            if lv.key in seen_keys:
+                raise ValidationError(f"Level key {lv.key!r} is used by more than one level; a plan could not tell which one it belongs to.")
+            seen_keys.add(lv.key)
         if lv.id in seen_ids:
             raise ValidationError(f"Duplicate level id {lv.id!r}.")
         if lv.name.strip().lower() in seen_names:

@@ -46,6 +46,8 @@ python -m oracle.interpretation "input_dwgs/some drawing.dwg" --engineer "Your N
 
 **It is a proposal engine, not an oracle of truth**: on real drawings it will leave views unknown and ask the engineer to confirm.
 
+**Phase 4 (structural intent)** adds a layer between the approved architecture and the BuildingModel: Oracle *proposes* structural candidates (possible columns, walls, slab panels, transfers) from what the engineer approved, the engineer accepts, rejects, modifies or comments on each, and only approved intent can ever reach the BuildingModel. It designs nothing. See [docs/PHASE_4_STRUCTURAL_INTENT.md](docs/PHASE_4_STRUCTURAL_INTENT.md).
+
 It is exposed in the wizard as the **Architectural Drawing** workflow (`oracle/application/`, `oracle/ui/`): press *Architectural Drawing...* on the
 welcome screen (or run `python oracle_wizard.py --architectural`), choose a DWG/DXF, watch Oracle interpret it, review what it understood, make engineer
 decisions, and save/reopen the project. It is separate from the eight structural steps, which are unchanged. See
@@ -61,6 +63,7 @@ oracle-v2/
     ingestion/             DWG/DXF -> neutral DrawingDocument (Phase 3; the only ezdxf reader)
     interpretation/        architectural drawing intelligence (Phase 3): views, levels, units, layers, reconciliation, CLI
     application/           service layer for the architectural workflow (session, read models, preview model); no toolkit, no CAD library
+    structural_intent/     Phase 4: structural-intent proposals from approved architecture, and the builder into the BuildingModel (oracle.core only)
     ui/                    Tkinter architectural workspace (imports oracle.application only)
   tests/                   unit tests for oracle.core; fixtures/legacy_samples/ has reference JSON
   docs/                    architecture and repository inventory

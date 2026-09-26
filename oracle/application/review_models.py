@@ -40,14 +40,14 @@ from oracle.interpretation.naming import level_display_name, level_sort_key
 # ---------------------------------------------------------------- vocabulary of the display
 
 OBSERVATION_CATEGORIES = OrderedDict([
-    ("walls", ("Walls", ("wall", "wall_external", "wall_internal"))),
+    ("walls", ("Walls", ("wall_segment", "wall", "wall_external", "wall_internal"))),
     ("openings", ("Openings: doors and windows", ("door", "window", "glazing"))),
     ("column_candidates", ("Column candidates (symbols)", ("column_symbol",))),
     ("beam_candidates", ("Beam candidates (symbols)", ("beam_symbol",))),
-    ("circulation", ("Stairs, lifts and circulation", ("stair", "stair_linework", "lift", "lift_linework", "ramp", "handrail"))),
+    ("circulation", ("Stairs, lifts and circulation", ("stair", "lift", "lift_linework", "ramp"))),
     ("voids", ("Voids, shafts and double-height spaces", ("void", "shaft", "double_height_space"))),
     ("levels", ("Level and floor lines", ("level_line", "partial_floor_line", "floor_linework", "roof_linework"))),
-    ("grid", ("Grid", ("grid_lines",))),
+    ("grid", ("Grid", ("grid_axis", "grid_lines"))),
     ("rooms", ("Rooms and fixtures", ("toilet", "balcony", "furniture", "casework", "sanitary_fixtures"))),
 ])
 OTHER_CATEGORY = ("other", "Other architectural observations")
@@ -620,5 +620,4 @@ def build_approved(project: OracleProject, source_id: str) -> ApprovedPanel:
         [(l.id, l.label, l.source_label or "", l.key or "", l.elevation_mm, l.elevation_type, l.storey_height_mm, l.structural_elevation_mm)
          for l in approved.levels],
         proposed_views, proposed_obs, sum(s.status == SetStatus.OPEN for s in project.interpretation_sets), relationships,
-        ["Grid axes (labels and positions)", "Wall segments (centre line and thickness)", "Orientation (north) and drawing scale",
-         "Openings related to the wall that hosts them"])
+        ["Orientation (north) and drawing scale", "Openings related to the wall that hosts them", "Walls that are diagonal, curved or on a rotated plan"])

@@ -479,6 +479,8 @@ class ActionCard:
     view_ids: list = field(default_factory=list)
     rejection: Optional[RejectedView] = None
     ask_target: Optional[str] = None            # the object the engineer's words attach to
+    candidate_id: Optional[str] = None          # for a structural card: the candidate or relationship it is about
+    sections: list = field(default_factory=list)  # for a structural card: [(heading, [lines])] shown with progressive disclosure
     type_label: str = ""                        # for a view: "Plan", "Section" ...
     menu: list = field(default_factory=list)    # for a view: the contextual "View Actions" entries
 
