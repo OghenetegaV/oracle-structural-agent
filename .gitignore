@@ -13,3 +13,6 @@ input_dwgs/*.dwl2
 !.env.example
 *.tmp
 .pytest_cache/
+input_dwgs/_wizard/
+*.oracle.json
+*.oracle.geometry.json.gz

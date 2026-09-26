@@ -50,6 +50,7 @@ import json
 import queue
 import shutil
 import subprocess
+import tempfile
 import threading
 import tkinter as tk
 import traceback
@@ -852,11 +853,16 @@ class Wizard(tk.Tk):
         self.run_async(work, on_success, busy_message="Reading your drawing...")
 
     def _ensure_dxf_in_input_dir(self, src: Path) -> str:
+        """The DXF to read, as a path relative to INPUT_DIR. Copies and conversions go to the
+        gitignored INPUT_DIR/_wizard/ folder, never over a drawing already in INPUT_DIR (some of
+        those are test fixtures)."""
+        work_dir = INPUT_DIR / "_wizard"
         if src.suffix.lower() == ".dxf":
-            dest = INPUT_DIR / src.name
-            if src.resolve() != dest.resolve():
-                shutil.copy(src, dest)
-            return src.name
+            if src.resolve().parent == INPUT_DIR.resolve():
+                return src.name
+            work_dir.mkdir(exist_ok=True)
+            shutil.copy(src, work_dir / src.name)
+            return f"_wizard/{src.name}"
 
         if src.suffix.lower() == ".dwg":
             if not ODA_CONVERTER_PATH:
@@ -865,16 +871,20 @@ class Wizard(tk.Tk):
                     "isn't installed. Please save your drawing as DXF instead, or install "
                     "the free ODA File Converter."
                 )
-            tmp_in = INPUT_DIR / "_wizard_dwg_in"
-            tmp_in.mkdir(exist_ok=True)
-            shutil.copy(src, tmp_in / src.name)
-            args = [ODA_CONVERTER_PATH, str(tmp_in), str(INPUT_DIR), "ACAD2018", "DXF", "0", "0", "*.dwg"]
-            subprocess.run(args, capture_output=True, text=True, timeout=60)
-            shutil.rmtree(tmp_in, ignore_errors=True)
-            dxf_name = src.stem + ".dxf"
-            if not (INPUT_DIR / dxf_name).exists():
-                raise RuntimeError("Couldn't convert that DWG file to DXF. Please try saving it as DXF instead.")
-            return dxf_name
+            # Convert in a scratch folder, then move the result into the wizard's own folder.
+            with tempfile.TemporaryDirectory(prefix="oracle_wizard_dwg_") as tmp:
+                tmp_in, tmp_out = Path(tmp) / "in", Path(tmp) / "out"
+                tmp_in.mkdir()
+                tmp_out.mkdir()
+                shutil.copy(src, tmp_in / src.name)
+                args = [ODA_CONVERTER_PATH, str(tmp_in), str(tmp_out), "ACAD2018", "DXF", "0", "0", "*.dwg"]
+                result = subprocess.run(args, capture_output=True, text=True, timeout=60)
+                produced = tmp_out / (src.stem + ".dxf")
+                if result.returncode != 0 or not produced.exists():
+                    raise RuntimeError("Couldn't convert that DWG file to DXF. Please try saving it as DXF instead.")
+                work_dir.mkdir(exist_ok=True)
+                shutil.copyfile(produced, work_dir / produced.name)
+            return f"_wizard/{produced.name}"
 
         raise RuntimeError("Please choose a .dxf or .dwg file.")
 
