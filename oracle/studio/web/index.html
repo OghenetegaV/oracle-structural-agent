@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oracle Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232256d6'/%3E%3Cpath d='M8 9h16M8 16h16M8 23h16M11 6v20M21 6v20' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M8 9h16M8 16h16M8 23h16M11 6v20M21 6v20" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+    <span>Oracle <b>Studio</b></span>
+  </div>
+  <nav class="steps" id="steps">
+    <button data-step="home"><i>1</i>Drawing</button>
+    <button data-step="plans"><i>2</i>Plans</button>
+    <button data-step="ga"><i>3</i>General arrangement</button>
+    <button data-step="export"><i>4</i>Export</button>
+  </nav>
+  <div class="top-right">
+    <span class="file" id="fileName"></span>
+    <button class="icon-btn" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+    <button class="icon-btn" id="redoBtn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    <span class="saved" id="savedState"></span>
+    <span class="ai-dot" id="aiDot" title=""></span>
+  </div>
+</header>
+
+<main id="app">
+  <!-- 1. Drawing -->
+  <section class="screen" id="screen-home">
+    <div class="home">
+      <h1>Turn an architect's plans into a General Arrangement</h1>
+      <p class="lead">Open the architectural DWG or DXF. Oracle reads the plans and the grid, Claude lays out columns, beams and slabs the way an engineer would, and you review and adjust it before exporting a GA drawing.</p>
+      <form class="card connect" id="connectCard" hidden>
+        <div><h2>Connect Claude</h2>
+        <p class="muted small">Studio needs your Anthropic API key to lay out GAs. Get one at console.anthropic.com. It is checked with Anthropic, then kept only in the <code>.env</code> file in the Oracle folder on this computer.</p></div>
+        <div class="connect-row"><input type="password" id="keyInput" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" type="submit" id="keyBtn">Connect</button></div>
+      </form>
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" accept=".dwg,.dxf" hidden>
+        <svg viewBox="0 0 24 24" width="36" height="36"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+        <strong>Drop a .dwg or .dxf here</strong>
+        <span>or <u>browse your computer</u></span>
+      </label>
+      <div class="recent">
+        <h2>Recent drawings</h2>
+        <div id="recentList" class="recent-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Plans -->
+  <section class="screen" id="screen-plans">
+    <div class="plans">
+      <div class="sheet-wrap">
+        <div class="sheet-head"><h2>The drawing</h2><span class="muted">Click a view to frame it or leave it out.</span></div>
+        <div class="sheet" id="sheetView"></div>
+      </div>
+      <aside class="plans-side">
+        <h2>Which floors should be framed?</h2>
+        <p class="muted small">Each ticked floor gets its own framing: its columns rise through that floor, and its beams and slab make the floor above it (or the roof, for the top floor).</p>
+        <div id="planList" class="plan-list"></div>
+        <div id="gridCard" class="card grid-card"></div>
+        <details class="other-views"><summary>Other views on the sheet</summary><div id="otherList"></div></details>
+        <button class="btn primary wide" id="toGaBtn">Continue to the GA <span aria-hidden="true">→</span></button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 3. GA -->
+  <section class="screen" id="screen-ga">
+    <div class="ga">
+      <aside class="rail">
+        <h3>Levels</h3>
+        <div id="levelList" class="level-list"></div>
+        <h3>Show</h3>
+        <div id="layerToggles" class="toggles"></div>
+        <div class="rail-foot">
+          <button class="btn ghost small wide" id="regenBtn" title="Ask Claude for a fresh layout">
+            <svg viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1"/></svg>New layout with Claude…</button>
+        </div>
+      </aside>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="toolbar" id="toolbar">
+          <button data-tool="select" title="Select and pan (V)"><svg viewBox="0 0 24 24"><path d="m5 3 14 8-6 1.5L10 19z"/></svg><span>Select</span></button>
+          <button data-tool="column" title="Add or remove a column at a grid intersection (C)"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" class="fill"/></svg><span>Column</span></button>
+          <button data-tool="beam" title="Click a grid segment, or drag from one intersection to another along a grid line (B)"><svg viewBox="0 0 24 24"><path d="M3 12h18" stroke-width="4"/></svg><span>Beam</span></button>
+          <button data-tool="slab" title="Click a bay, or drag across several (S)"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1" class="soft"/></svg><span>Slab</span></button>
+          <button data-tool="erase" title="Click anything to remove it (E)"><svg viewBox="0 0 24 24"><path d="m7 21-4-4L14 6l6 6-8 9z"/><path d="M11 21h10"/></svg><span>Erase</span></button>
+          <button data-tool="measure" title="Measure a distance (M)"><svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2m1-5 2 2m1-5 2 2"/></svg><span>Measure</span></button>
+          <span class="sep"></span>
+          <button data-action="fit" title="Fit to screen (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+        <div class="hint" id="toolHint"></div>
+        <svg id="canvas" class="canvas" tabindex="0" aria-label="General arrangement drawing">
+          <g id="world">
+            <g id="lSlabs"></g><g id="lArch"></g><g id="lGrid"></g><g id="lGhost"></g><g id="lBeams"></g><g id="lCols"></g><g id="lSel"></g><g id="lPreview"></g>
+          </g>
+          <g id="screenLayer"></g>
+          <g id="measureLayer"></g>
+        </svg>
+        <div class="legend" id="legend">
+          <span><i class="lg-col"></i>Column</span><span><i class="lg-beam"></i>Beam</span><span><i class="lg-slab"></i>Slab panel</span>
+          <span><i class="lg-ghost"></i>Column below</span><span class="scale" id="scaleBar"></span>
+        </div>
+        <div class="empty" id="gaEmpty">
+          <div class="card empty-card">
+            <div class="sparkle"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></div>
+            <h2>Let Claude lay out the GA</h2>
+            <p class="muted">Claude studies every floor plan and places columns, beams and slabs on the grid the way an engineer would sketch it: columns hidden in walls, sensible spans, beams under the walls above. Oracle then sizes everything and checks it.</p>
+            <textarea id="genInstruction" rows="2" placeholder="Anything Claude should know? e.g. “keep beam spans under 6 m”, “the courtyard stays open”"></textarea>
+            <label class="check"><input type="checkbox" id="genThorough"> Take extra care (slower: several minutes)</label>
+            <button class="btn primary wide" id="genBtn">Generate the GA</button>
+            <button class="btn link" id="drawOwnBtn">or start placing columns yourself</button>
+          </div>
+        </div>
+        <div class="tooltip" id="tooltip"></div>
+      </div>
+
+      <aside class="side">
+        <div class="tabs" id="sideTabs">
+          <button data-tab="assistant">Assistant</button>
+          <button data-tab="checks">Checks <b id="checkCount"></b></button>
+          <button data-tab="schedule">Schedule</button>
+          <button data-tab="details">Details</button>
+        </div>
+        <div class="tab-body" id="tab-assistant">
+          <div class="chat" id="chat"></div>
+          <div class="chips" id="chips"></div>
+          <form class="composer" id="composer">
+            <textarea id="chatInput" rows="2" placeholder="Ask Claude to change the GA, e.g. “remove the columns in the courtyard veranda”"></textarea>
+            <button class="btn primary" type="submit" id="sendBtn" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+          </form>
+        </div>
+        <div class="tab-body" id="tab-checks"><div id="checks"></div></div>
+        <div class="tab-body" id="tab-schedule"><div id="schedule"></div></div>
+        <div class="tab-body" id="tab-details"><div id="details"></div></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 4. Export -->
+  <section class="screen" id="screen-export">
+    <div class="export">
+      <h1>Export the GA</h1>
+      <p class="lead" id="exportLead"></p>
+      <div class="export-grid">
+        <div class="card export-card">
+          <h3>GA drawing (DXF)</h3>
+          <p class="muted">Every framing level side by side on standard S- layers: grid, columns, beams with tags, slab panels, titles and a schedule. Opens in AutoCAD.</p>
+          <label class="check"><input type="checkbox" id="withArch" checked> Include the architecture as a faded underlay</label>
+          <a class="btn primary" id="dxfLink" href="#">Download DXF</a>
+        </div>
+        <div class="card export-card">
+          <h3>Pictures of each level (PNG)</h3>
+          <p class="muted">High-resolution images to share or mark up.</p>
+          <div id="pngLinks" class="link-list"></div>
+        </div>
+        <div class="card export-card">
+          <h3>Element schedule (CSV)</h3>
+          <p class="muted">Every column, beam and slab with its position, span or load, preliminary size, and who placed it. Opens in Excel.</p>
+          <a class="btn" id="csvLink" href="/api/export/schedule.csv">Download schedule</a>
+        </div>
+      </div>
+      <p class="note">Sizes are preliminary, from BS 8110 span/depth rules of thumb and a 12 kN/m² per-floor column load. They are for scheming, not a design. The project is saved automatically in <code>projects/</code>.</p>
+    </div>
+  </section>
+
+  <div class="busy" id="busy" hidden>
+    <div class="card busy-card">
+      <div class="spinner"></div>
+      <div><strong id="busyStage">Working…</strong><div class="muted small" id="busyDetail"></div></div>
+    </div>
+  </div>
+  <div class="toasts" id="toasts"></div>
+</main>
+<script src="/web/app.js"></script>
+</body>
+</html>

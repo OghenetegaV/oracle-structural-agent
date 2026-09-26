@@ -1,0 +1,2443 @@
+[
+ {
+  "plan_id": "V06",
+  "name": "First floor",
+  "prefix": "1",
+  "columns": {
+   "A/1": {
+    "reason": "North-west corner of bathroom wing, walls meet",
+    "source": "ai"
+   },
+   "B/1": {
+    "reason": "In external wall at north block edge line",
+    "source": "ai"
+   },
+   "C/1": {
+    "reason": "In external wall at bathroom/conv partition line",
+    "source": "ai"
+   },
+   "D/1": {
+    "reason": "Corner with wall D/1-D/2, in external wall",
+    "source": "ai"
+   },
+   "E/1": {
+    "reason": "In external wall; supports dormitory transverse beam",
+    "source": "ai"
+   },
+   "G/1": {
+    "reason": "In external wall; keeps beam spans near 6.5m",
+    "source": "ai"
+   },
+   "I/1": {
+    "reason": "In external wall; supports dormitory transverse beam",
+    "source": "ai"
+   },
+   "J/1": {
+    "reason": "Stair opening corner; wall end on grid 1",
+    "source": "ai"
+   },
+   "K/1": {
+    "reason": "Stair opening corner; wall end on grid 1",
+    "source": "ai"
+   },
+   "L/1": {
+    "reason": "In external wall; breaks span through Dormitory 7",
+    "source": "ai"
+   },
+   "N/1": {
+    "reason": "In external wall, aligned with south block wall N",
+    "source": "ai"
+   },
+   "O/1": {
+    "reason": "In external wall at south external wall line O",
+    "source": "ai"
+   },
+   "Q/1": {
+    "reason": "South-west corner of building",
+    "source": "ai"
+   },
+   "A/2": {
+    "reason": "Corner of bathroom wing, inside wall C/2-A/2",
+    "source": "ai"
+   },
+   "B/2": {
+    "reason": "In wall grid 2 at north block edge",
+    "source": "ai"
+   },
+   "C/2": {
+    "reason": "Wall end on grid 2 beside corridor opening",
+    "source": "ai"
+   },
+   "D/2": {
+    "reason": "Wall end on grid 2, corner with wall D/1-D/2",
+    "source": "ai"
+   },
+   "E/2": {
+    "reason": "In corridor wall grid 2; supports transverse beam",
+    "source": "ai"
+   },
+   "G/2": {
+    "reason": "In corridor wall grid 2; supports transverse beam",
+    "source": "ai"
+   },
+   "I/2": {
+    "reason": "In corridor wall grid 2; supports transverse beam",
+    "source": "ai"
+   },
+   "J/2": {
+    "reason": "Stair opening corner, wall end on grid 2",
+    "source": "ai"
+   },
+   "K/2": {
+    "reason": "Stair opening corner, wall end on grid 2",
+    "source": "ai"
+   },
+   "L/2": {
+    "reason": "In corridor wall grid 2; breaks Dormitory 7 span",
+    "source": "ai"
+   },
+   "N/2": {
+    "reason": "Junction of wall grid 2 and wall N",
+    "source": "ai"
+   },
+   "O/2": {
+    "reason": "Junction of wall grid 2 and south wall O",
+    "source": "ai"
+   },
+   "Q/2": {
+    "reason": "Corner of wall Q/1-Q/2 with grid 2 wall",
+    "source": "ai"
+   },
+   "B/3": {
+    "reason": "West end of Dormitory 10 wall line",
+    "source": "ai"
+   },
+   "C/3": {
+    "reason": "End of wall C/3-C/9, corridor corner",
+    "source": "ai"
+   },
+   "D/3": {
+    "reason": "North-west corner of courtyard, veranda colonnade",
+    "source": "ai"
+   },
+   "E/3": {
+    "reason": "Veranda colonnade at courtyard edge",
+    "source": "ai"
+   },
+   "G/3": {
+    "reason": "Veranda colonnade, keeps grid 3 spans 6.5m",
+    "source": "ai"
+   },
+   "I/3": {
+    "reason": "Veranda colonnade at courtyard edge",
+    "source": "ai"
+   },
+   "K/3": {
+    "reason": "Veranda colonnade at courtyard edge",
+    "source": "ai"
+   },
+   "L/3": {
+    "reason": "Veranda colonnade, breaks span to courtyard corner",
+    "source": "ai"
+   },
+   "M/3": {
+    "reason": "South-west corner of courtyard",
+    "source": "ai"
+   },
+   "N/3": {
+    "reason": "Corridor corner and storage room wall junction",
+    "source": "ai"
+   },
+   "O/3": {
+    "reason": "In south external wall at storage room wall",
+    "source": "ai"
+   },
+   "N/4": {
+    "reason": "Junction of wall grid 4 with wall N, stair side",
+    "source": "ai"
+   },
+   "O/4": {
+    "reason": "Junction of wall grid 4 with south wall O",
+    "source": "ai"
+   },
+   "B/5": {
+    "reason": "In north external wall, breaks long B span",
+    "source": "ai"
+   },
+   "C/5": {
+    "reason": "In dormitory wall C/3-C/9, supports transverse beam",
+    "source": "ai"
+   },
+   "D/5": {
+    "reason": "Courtyard north edge, splits D beam to 6m",
+    "source": "ai"
+   },
+   "M/5": {
+    "reason": "Courtyard south edge, splits M beam to 6m",
+    "source": "ai"
+   },
+   "N/5": {
+    "reason": "Wall end N/2-N/5 at stair opening edge",
+    "source": "ai"
+   },
+   "O/5": {
+    "reason": "Wall end O/2-O/5 at entrance opening edge",
+    "source": "ai"
+   },
+   "B/7": {
+    "reason": "In north external wall, breaks long B span",
+    "source": "ai"
+   },
+   "C/7": {
+    "reason": "In dormitory wall C/3-C/9, supports transverse beam",
+    "source": "ai"
+   },
+   "D/7": {
+    "reason": "Courtyard north edge, splits D beam to 6m",
+    "source": "ai"
+   },
+   "M/7": {
+    "reason": "Courtyard south edge, splits M beam to 6m",
+    "source": "ai"
+   },
+   "N/7": {
+    "reason": "Start of wall N/7-N/9, edge of foyer opening",
+    "source": "ai"
+   },
+   "O/7": {
+    "reason": "Start of wall O/7-O/10, edge of entrance opening",
+    "source": "ai"
+   },
+   "B/9": {
+    "reason": "End of wall B/1-B/9, stairwell corner",
+    "source": "ai"
+   },
+   "C/9": {
+    "reason": "End of wall C/3-C/9, stairwell corner",
+    "source": "ai"
+   },
+   "D/9": {
+    "reason": "North-east corner of courtyard, veranda colonnade",
+    "source": "ai"
+   },
+   "E/9": {
+    "reason": "Veranda colonnade at courtyard edge",
+    "source": "ai"
+   },
+   "G/9": {
+    "reason": "Veranda colonnade, keeps grid 9 spans 6.5m",
+    "source": "ai"
+   },
+   "I/9": {
+    "reason": "Veranda colonnade at courtyard edge",
+    "source": "ai"
+   },
+   "K/9": {
+    "reason": "Veranda colonnade at courtyard edge",
+    "source": "ai"
+   },
+   "L/9": {
+    "reason": "Veranda colonnade, breaks span to courtyard corner",
+    "source": "ai"
+   },
+   "M/9": {
+    "reason": "South-east corner of courtyard",
+    "source": "ai"
+   },
+   "N/9": {
+    "reason": "Corridor corner and dorm head wall junction",
+    "source": "ai"
+   },
+   "O/9": {
+    "reason": "In south external wall at internal wall line",
+    "source": "ai"
+   },
+   "A/10": {
+    "reason": "Corner of east bathroom wing, inside wall C/10-A/10",
+    "source": "ai"
+   },
+   "B/10": {
+    "reason": "In wall grid 10 at stairwell corner",
+    "source": "ai"
+   },
+   "C/10": {
+    "reason": "Wall end on grid 10, stairwell corner",
+    "source": "ai"
+   },
+   "D/10": {
+    "reason": "Wall end on grid 10, corner with wall D/10-D/11",
+    "source": "ai"
+   },
+   "E/10": {
+    "reason": "In corridor wall grid 10; supports transverse beam",
+    "source": "ai"
+   },
+   "G/10": {
+    "reason": "In corridor wall grid 10; supports transverse beam",
+    "source": "ai"
+   },
+   "I/10": {
+    "reason": "In corridor wall grid 10; supports transverse beam",
+    "source": "ai"
+   },
+   "J/10": {
+    "reason": "Stair opening corner, wall end on grid 10",
+    "source": "ai"
+   },
+   "K/10": {
+    "reason": "Stair opening corner, wall end on grid 10",
+    "source": "ai"
+   },
+   "L/10": {
+    "reason": "In corridor wall grid 10; breaks Dormitory 1 span",
+    "source": "ai"
+   },
+   "N/10": {
+    "reason": "Junction of wall grid 10 and wall N",
+    "source": "ai"
+   },
+   "O/10": {
+    "reason": "Junction of wall grid 10 and south wall O",
+    "source": "ai"
+   },
+   "Q/10": {
+    "reason": "Corner of wall Q/10-Q/11 with grid 10 wall",
+    "source": "ai"
+   },
+   "A/11": {
+    "reason": "North-east corner of bathroom wing",
+    "source": "ai"
+   },
+   "B/11": {
+    "reason": "In external wall at north block edge line",
+    "source": "ai"
+   },
+   "C/11": {
+    "reason": "In external wall at bathroom/conv partition line",
+    "source": "ai"
+   },
+   "D/11": {
+    "reason": "Corner with wall D/10-D/11, in external wall",
+    "source": "ai"
+   },
+   "E/11": {
+    "reason": "In external wall; supports dormitory transverse beam",
+    "source": "ai"
+   },
+   "G/11": {
+    "reason": "In external wall; keeps beam spans near 6.5m",
+    "source": "ai"
+   },
+   "I/11": {
+    "reason": "In external wall; supports dormitory transverse beam",
+    "source": "ai"
+   },
+   "J/11": {
+    "reason": "Stair opening corner; wall end on grid 11",
+    "source": "ai"
+   },
+   "K/11": {
+    "reason": "Stair opening corner; wall end on grid 11",
+    "source": "ai"
+   },
+   "L/11": {
+    "reason": "In external wall; breaks span through Dormitory 6",
+    "source": "ai"
+   },
+   "N/11": {
+    "reason": "In external wall, aligned with south block wall N",
+    "source": "ai"
+   },
+   "O/11": {
+    "reason": "In external wall at south external wall line O",
+    "source": "ai"
+   },
+   "Q/11": {
+    "reason": "South-east corner of building",
+    "source": "ai"
+   }
+  },
+  "beams": {
+   "P/1~Q/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "O/1~P/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "N/1~O/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "M/1~N/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "L/1~M/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "K/1~L/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "J/1~K/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "I/1~J/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "H/1~I/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "G/1~H/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "F/1~G/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "E/1~F/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "D/1~E/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "C/1~D/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "B/1~C/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "A/1~B/1": {
+    "reason": "Perimeter beam under west external wall",
+    "source": "ai"
+   },
+   "P/2~Q/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "O/2~P/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "N/2~O/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "M/2~N/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "L/2~M/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "K/2~L/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "J/2~K/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "I/2~J/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "H/2~I/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "G/2~H/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "F/2~G/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "E/2~F/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "D/2~E/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "C/2~D/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "B/2~C/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "A/2~B/2": {
+    "reason": "Under continuous corridor wall on grid 2",
+    "source": "ai"
+   },
+   "N/3~O/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "M/3~N/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "L/3~M/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "K/3~L/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "J/3~K/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "I/3~J/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "H/3~I/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "G/3~H/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "F/3~G/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "E/3~F/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "D/3~E/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "C/3~D/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "B/3~C/3": {
+    "reason": "Courtyard west edge and dormitory/storage wall line",
+    "source": "ai"
+   },
+   "B/4~C/4": {
+    "reason": "Secondary beam, keeps Dormitory 10 slab at 3m",
+    "source": "ai"
+   },
+   "C/5~D/5": {
+    "reason": "Carries dormitory and corridor slab, ties columns",
+    "source": "ai"
+   },
+   "B/5~C/5": {
+    "reason": "Carries dormitory and corridor slab, ties columns",
+    "source": "ai"
+   },
+   "B/6~C/6": {
+    "reason": "Secondary beam, keeps Dormitory 10 slab at 3m",
+    "source": "ai"
+   },
+   "C/7~D/7": {
+    "reason": "Carries dormitory and corridor slab, ties columns",
+    "source": "ai"
+   },
+   "B/7~C/7": {
+    "reason": "Carries dormitory and corridor slab, ties columns",
+    "source": "ai"
+   },
+   "B/8~C/8": {
+    "reason": "Secondary beam, keeps Dormitory 10 slab at 3m",
+    "source": "ai"
+   },
+   "N/9~O/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "M/9~N/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "L/9~M/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "K/9~L/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "J/9~K/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "I/9~J/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "H/9~I/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "G/9~H/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "F/9~G/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "E/9~F/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "D/9~E/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "C/9~D/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "B/9~C/9": {
+    "reason": "Courtyard east edge; frames stairwell B-C/9-10",
+    "source": "ai"
+   },
+   "P/10~Q/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "O/10~P/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "N/10~O/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "M/10~N/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "L/10~M/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "K/10~L/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "J/10~K/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "I/10~J/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "H/10~I/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "G/10~H/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "F/10~G/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "E/10~F/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "D/10~E/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "C/10~D/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "B/10~C/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "A/10~B/10": {
+    "reason": "Under continuous corridor wall on grid 10",
+    "source": "ai"
+   },
+   "P/11~Q/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "O/11~P/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "N/11~O/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "M/11~N/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "L/11~M/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "K/11~L/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "J/11~K/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "I/11~J/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "H/11~I/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "G/11~H/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "F/11~G/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "E/11~F/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "D/11~E/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "C/11~D/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "B/11~C/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "A/11~B/11": {
+    "reason": "Perimeter beam under east external wall",
+    "source": "ai"
+   },
+   "N/4~O/4": {
+    "reason": "Under wall O/4-N/4; frames stair opening west side",
+    "source": "ai"
+   },
+   "N/5~O/5": {
+    "reason": "Frames stair opening east side, supports corridor",
+    "source": "ai"
+   },
+   "M/5~N/5": {
+    "reason": "Frames stair opening east side, supports corridor",
+    "source": "ai"
+   },
+   "N/6~O/6": {
+    "reason": "Secondary beam, keeps south block slab near 3m",
+    "source": "ai"
+   },
+   "N/7~O/7": {
+    "reason": "Supports south block and corridor slab",
+    "source": "ai"
+   },
+   "M/7~N/7": {
+    "reason": "Supports south block and corridor slab",
+    "source": "ai"
+   },
+   "N/8~O/8": {
+    "reason": "Secondary beam, keeps south block slab near 3m",
+    "source": "ai"
+   },
+   "A/1~A/2": {
+    "reason": "Perimeter beam at north end of west wing",
+    "source": "ai"
+   },
+   "A/10~A/11": {
+    "reason": "Perimeter beam at north end of east wing",
+    "source": "ai"
+   },
+   "B/1~B/2": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/2~B/3": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/3~B/4": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/4~B/5": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/5~B/6": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/6~B/7": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/7~B/8": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/8~B/9": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/10~B/9": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "B/10~B/11": {
+    "reason": "Under long first-floor wall B and north block edge",
+    "source": "ai"
+   },
+   "C/1~C/2": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/2~C/3": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/3~C/4": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/4~C/5": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/5~C/6": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/6~C/7": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/7~C/8": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/8~C/9": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/10~C/9": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "C/10~C/11": {
+    "reason": "Under wall C/3-C/9, corridor and wing partitions",
+    "source": "ai"
+   },
+   "D/1~D/2": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/2~D/3": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/3~D/4": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/4~D/5": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/5~D/6": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/6~D/7": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/7~D/8": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/8~D/9": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/10~D/9": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "D/10~D/11": {
+    "reason": "Courtyard north edge and walls D/1-D/2, D/10-D/11",
+    "source": "ai"
+   },
+   "E/1~E/2": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "E/2~E/3": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "F/1~F/2": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "F/2~F/3": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "G/1~G/2": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "G/2~G/3": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "H/1~H/2": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "H/2~H/3": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "I/1~I/2": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "I/2~I/3": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "J/1~J/2": {
+    "reason": "Under wall J/1-J/2; frames stairwell top edge",
+    "source": "ai"
+   },
+   "J/2~J/3": {
+    "reason": "Under wall J/1-J/2; frames stairwell top edge",
+    "source": "ai"
+   },
+   "K/1~K/2": {
+    "reason": "Under wall K/1-K/2; frames stairwell bottom edge",
+    "source": "ai"
+   },
+   "K/2~K/3": {
+    "reason": "Under wall K/1-K/2; frames stairwell bottom edge",
+    "source": "ai"
+   },
+   "L/1~L/2": {
+    "reason": "Transverse beam splitting Dormitory 7 slab",
+    "source": "ai"
+   },
+   "L/2~L/3": {
+    "reason": "Transverse beam splitting Dormitory 7 slab",
+    "source": "ai"
+   },
+   "E/10~E/9": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "E/10~E/11": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "F/10~F/9": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "F/10~F/11": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "G/10~G/9": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "G/10~G/11": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "H/10~H/9": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "H/10~H/11": {
+    "reason": "Secondary beam on grid beams, 3.2m slab spans",
+    "source": "ai"
+   },
+   "I/10~I/9": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "I/10~I/11": {
+    "reason": "Transverse beam across dormitory and veranda",
+    "source": "ai"
+   },
+   "J/10~J/9": {
+    "reason": "Under wall J/10-J/11; frames stairwell top edge",
+    "source": "ai"
+   },
+   "J/10~J/11": {
+    "reason": "Under wall J/10-J/11; frames stairwell top edge",
+    "source": "ai"
+   },
+   "K/10~K/9": {
+    "reason": "Under wall K/10-K/11; frames stairwell bottom edge",
+    "source": "ai"
+   },
+   "K/10~K/11": {
+    "reason": "Under wall K/10-K/11; frames stairwell bottom edge",
+    "source": "ai"
+   },
+   "L/10~L/9": {
+    "reason": "Transverse beam splitting Dormitory 6 slab",
+    "source": "ai"
+   },
+   "L/10~L/11": {
+    "reason": "Transverse beam splitting Dormitory 6 slab",
+    "source": "ai"
+   },
+   "M/2~M/3": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/3~M/4": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/4~M/5": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/5~M/6": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/6~M/7": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/7~M/8": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/8~M/9": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "M/10~M/9": {
+    "reason": "Courtyard south edge, supports corridor slab",
+    "source": "ai"
+   },
+   "N/1~N/2": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/2~N/3": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/3~N/4": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/4~N/5": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/5~N/6": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/6~N/7": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/7~N/8": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/8~N/9": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/10~N/9": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "N/10~N/11": {
+    "reason": "Under first-floor wall line N across south block",
+    "source": "ai"
+   },
+   "O/1~O/2": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/2~O/3": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/3~O/4": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/4~O/5": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/5~O/6": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/6~O/7": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/7~O/8": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/8~O/9": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/10~O/9": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "O/10~O/11": {
+    "reason": "Under south external wall O and through wings",
+    "source": "ai"
+   },
+   "Q/1~Q/2": {
+    "reason": "Perimeter beam at south end of west wing",
+    "source": "ai"
+   },
+   "Q/10~Q/11": {
+    "reason": "Perimeter beam at south end of east wing",
+    "source": "ai"
+   }
+  },
+  "slabs": {
+   "A-B/1-2": {
+    "reason": "Bathroom wing floor, 2.85m one-way span",
+    "source": "ai"
+   },
+   "B-C/1-2": {
+    "reason": "Bathroom/conv block; large panel, see note",
+    "source": "ai"
+   },
+   "C-D/1-2": {
+    "reason": "Conv rooms and corridor corner",
+    "source": "ai"
+   },
+   "I-J/1-2": {
+    "reason": "Dormitory 8 floor between transverse beams",
+    "source": "ai"
+   },
+   "H-I/1-2": {
+    "reason": "Dormitory 8 floor between transverse beams",
+    "source": "ai"
+   },
+   "G-H/1-2": {
+    "reason": "Dormitory 8 floor between transverse beams",
+    "source": "ai"
+   },
+   "F-G/1-2": {
+    "reason": "Dormitory 8 floor between transverse beams",
+    "source": "ai"
+   },
+   "E-F/1-2": {
+    "reason": "Dormitory 8 floor between transverse beams",
+    "source": "ai"
+   },
+   "D-E/1-2": {
+    "reason": "Dormitory 8 floor between transverse beams",
+    "source": "ai"
+   },
+   "M-N/1-2": {
+    "reason": "Dormitory 7 north part, 4.2 and 5.0m panels",
+    "source": "ai"
+   },
+   "L-M/1-2": {
+    "reason": "Dormitory 7 north part, 4.2 and 5.0m panels",
+    "source": "ai"
+   },
+   "K-L/1-2": {
+    "reason": "Dormitory 7 north part, 4.2 and 5.0m panels",
+    "source": "ai"
+   },
+   "N-O/1-2": {
+    "reason": "Dormitory 7, 6.2m short span, see note",
+    "source": "ai"
+   },
+   "P-Q/1-2": {
+    "reason": "Dormitory 7 south end, 5.8m panel",
+    "source": "ai"
+   },
+   "O-P/1-2": {
+    "reason": "Dormitory 7 south end, 5.8m panel",
+    "source": "ai"
+   },
+   "M-N/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "L-M/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "K-L/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "J-K/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "I-J/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "H-I/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "G-H/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "F-G/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "E-F/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "D-E/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "C-D/2-3": {
+    "reason": "West veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "B-C/2-3": {
+    "reason": "Lobby between west wing and Dormitory 10",
+    "source": "ai"
+   },
+   "C-D/3-4": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "B-C/3-4": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "C-D/4-5": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "B-C/4-5": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "C-D/5-6": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "B-C/5-6": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "C-D/6-7": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "B-C/6-7": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "C-D/7-8": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "B-C/7-8": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "C-D/8-9": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "B-C/8-9": {
+    "reason": "Dormitory 10 and north corridor slab",
+    "source": "ai"
+   },
+   "M-N/3-4": {
+    "reason": "South corridor slab along courtyard",
+    "source": "ai"
+   },
+   "M-N/4-5": {
+    "reason": "South corridor slab along courtyard",
+    "source": "ai"
+   },
+   "M-N/5-6": {
+    "reason": "South corridor slab along courtyard",
+    "source": "ai"
+   },
+   "M-N/6-7": {
+    "reason": "South corridor slab along courtyard",
+    "source": "ai"
+   },
+   "M-N/7-8": {
+    "reason": "South corridor slab along courtyard",
+    "source": "ai"
+   },
+   "M-N/8-9": {
+    "reason": "South corridor slab along courtyard",
+    "source": "ai"
+   },
+   "N-O/2-3": {
+    "reason": "Storage room / porter's office floor",
+    "source": "ai"
+   },
+   "N-O/3-4": {
+    "reason": "Storage room / porter's office floor",
+    "source": "ai"
+   },
+   "N-O/5-6": {
+    "reason": "Foyer, common room and dorm head floor",
+    "source": "ai"
+   },
+   "N-O/6-7": {
+    "reason": "Foyer, common room and dorm head floor",
+    "source": "ai"
+   },
+   "N-O/7-8": {
+    "reason": "Foyer, common room and dorm head floor",
+    "source": "ai"
+   },
+   "N-O/8-9": {
+    "reason": "Foyer, common room and dorm head floor",
+    "source": "ai"
+   },
+   "N-O/9-10": {
+    "reason": "Foyer, common room and dorm head floor",
+    "source": "ai"
+   },
+   "M-N/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "L-M/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "K-L/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "J-K/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "I-J/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "H-I/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "G-H/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "F-G/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "E-F/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "D-E/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "C-D/9-10": {
+    "reason": "East veranda and corridor slab, 2m spans",
+    "source": "ai"
+   },
+   "A-B/10-11": {
+    "reason": "East bathroom wing floor, 2.85m span",
+    "source": "ai"
+   },
+   "B-C/10-11": {
+    "reason": "Bathroom block; large panel, see note",
+    "source": "ai"
+   },
+   "C-D/10-11": {
+    "reason": "Conv rooms and corridor corner",
+    "source": "ai"
+   },
+   "I-J/10-11": {
+    "reason": "Dormitory 9 floor between transverse beams",
+    "source": "ai"
+   },
+   "H-I/10-11": {
+    "reason": "Dormitory 9 floor between transverse beams",
+    "source": "ai"
+   },
+   "G-H/10-11": {
+    "reason": "Dormitory 9 floor between transverse beams",
+    "source": "ai"
+   },
+   "F-G/10-11": {
+    "reason": "Dormitory 9 floor between transverse beams",
+    "source": "ai"
+   },
+   "E-F/10-11": {
+    "reason": "Dormitory 9 floor between transverse beams",
+    "source": "ai"
+   },
+   "D-E/10-11": {
+    "reason": "Dormitory 9 floor between transverse beams",
+    "source": "ai"
+   },
+   "M-N/10-11": {
+    "reason": "Dormitory 6 north part, 4.2 and 5.0m panels",
+    "source": "ai"
+   },
+   "L-M/10-11": {
+    "reason": "Dormitory 6 north part, 4.2 and 5.0m panels",
+    "source": "ai"
+   },
+   "K-L/10-11": {
+    "reason": "Dormitory 6 north part, 4.2 and 5.0m panels",
+    "source": "ai"
+   },
+   "N-O/10-11": {
+    "reason": "Dormitory 6, 6.2m short span, see note",
+    "source": "ai"
+   },
+   "P-Q/10-11": {
+    "reason": "Dormitory 6 south end, 5.8m panel",
+    "source": "ai"
+   },
+   "O-P/10-11": {
+    "reason": "Dormitory 6 south end, 5.8m panel",
+    "source": "ai"
+   }
+  },
+  "sizes": {},
+  "notes": "Courtyard (3-9 / D-M) left open; stairwells J-K/1-2, J-K/10-11, B-C/9-10 and N-O/4-5 framed on four sides and omitted from the slab - landings to be detailed with the stairs. I assumed the courtyard edge on grids 3/9 and rows D/M is an open veranda colonnade, so columns there stand free of walls; if the architect wants a clear courtyard edge these could be replaced by a 2m cantilever off grids 2/10. Panels B-C/1-2 and B-C/10-11 (7.8 x 7.4m) and N-O/1-2, N-O/10-11 (6.2m short span) exceed the 6m target and there is no grid line to break them; I would add a beam under the bathroom cubicle walls at detail stage. The first-floor entrance porch at O-P/5-6 is left off as a separate cantilever canopy, and no column is placed on grid 6 at N or O so the entrance and stair stay clear."
+ },
+ {
+  "plan_id": "V07",
+  "name": "Roof",
+  "prefix": "R",
+  "columns": {
+   "A/1": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "B/1": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "C/1": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "D/1": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "E/1": {
+    "reason": "Stacks from below, splits west ring beam span",
+    "source": "ai"
+   },
+   "G/1": {
+    "reason": "Stacks from below, splits west ring beam span",
+    "source": "ai"
+   },
+   "I/1": {
+    "reason": "Stacks from below, splits west ring beam span",
+    "source": "ai"
+   },
+   "J/1": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "K/1": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "L/1": {
+    "reason": "Stacks from below, splits west ring beam span",
+    "source": "ai"
+   },
+   "N/1": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "O/1": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "Q/1": {
+    "reason": "South-west corner column, stacks from below",
+    "source": "ai"
+   },
+   "A/2": {
+    "reason": "Stacks from below, carries corridor spine beam",
+    "source": "ai"
+   },
+   "B/2": {
+    "reason": "Stacks from below, carries corridor spine beam",
+    "source": "ai"
+   },
+   "C/2": {
+    "reason": "Stacks from below, carries corridor spine beam",
+    "source": "ai"
+   },
+   "D/2": {
+    "reason": "Stacks from below, carries corridor spine beam",
+    "source": "ai"
+   },
+   "E/2": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "G/2": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "I/2": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "J/2": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "K/2": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "L/2": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "N/2": {
+    "reason": "Stacks from below, wall junction",
+    "source": "ai"
+   },
+   "O/2": {
+    "reason": "Stacks from below, wall junction",
+    "source": "ai"
+   },
+   "Q/2": {
+    "reason": "Stacks from below, corner of wall Q/1-Q/2",
+    "source": "ai"
+   },
+   "B/3": {
+    "reason": "Stacks from below, end of Dormitory 5 wall",
+    "source": "ai"
+   },
+   "C/3": {
+    "reason": "Stacks from below, wall end and corridor corner",
+    "source": "ai"
+   },
+   "D/3": {
+    "reason": "Stacks from below, courtyard corner",
+    "source": "ai"
+   },
+   "E/3": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "G/3": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "I/3": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "K/3": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "L/3": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "M/3": {
+    "reason": "Stacks from below, courtyard corner",
+    "source": "ai"
+   },
+   "N/3": {
+    "reason": "Stacks from below, corridor corner",
+    "source": "ai"
+   },
+   "O/3": {
+    "reason": "Stacks from below, in south external wall",
+    "source": "ai"
+   },
+   "N/4": {
+    "reason": "Stacks from below, wall grid 4 junction",
+    "source": "ai"
+   },
+   "O/4": {
+    "reason": "Stacks from below, wall grid 4 junction",
+    "source": "ai"
+   },
+   "B/5": {
+    "reason": "Stacks from below, splits north ring beam",
+    "source": "ai"
+   },
+   "C/5": {
+    "reason": "Stacks from below, carries dormitory wall line",
+    "source": "ai"
+   },
+   "D/5": {
+    "reason": "Stacks from below, splits courtyard edge beam",
+    "source": "ai"
+   },
+   "M/5": {
+    "reason": "Stacks from below, splits courtyard edge beam",
+    "source": "ai"
+   },
+   "N/5": {
+    "reason": "Stacks from below, wall end at stair",
+    "source": "ai"
+   },
+   "O/5": {
+    "reason": "Stacks from below, wall end at entrance",
+    "source": "ai"
+   },
+   "B/7": {
+    "reason": "Stacks from below, splits north ring beam",
+    "source": "ai"
+   },
+   "C/7": {
+    "reason": "Stacks from below, carries dormitory wall line",
+    "source": "ai"
+   },
+   "D/7": {
+    "reason": "Stacks from below, splits courtyard edge beam",
+    "source": "ai"
+   },
+   "M/7": {
+    "reason": "Stacks from below, splits courtyard edge beam",
+    "source": "ai"
+   },
+   "N/7": {
+    "reason": "Stacks from below, wall start N/7-N/10",
+    "source": "ai"
+   },
+   "O/7": {
+    "reason": "Stacks from below, wall start O/7-O/10",
+    "source": "ai"
+   },
+   "B/9": {
+    "reason": "Stacks from below, wall end and stair corner",
+    "source": "ai"
+   },
+   "C/9": {
+    "reason": "Stacks from below, wall end and stair corner",
+    "source": "ai"
+   },
+   "D/9": {
+    "reason": "Stacks from below, courtyard corner",
+    "source": "ai"
+   },
+   "E/9": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "G/9": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "I/9": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "K/9": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "L/9": {
+    "reason": "Stacks from below, veranda roof support",
+    "source": "ai"
+   },
+   "M/9": {
+    "reason": "Stacks from below, courtyard corner",
+    "source": "ai"
+   },
+   "N/9": {
+    "reason": "Stacks from below, corridor corner",
+    "source": "ai"
+   },
+   "O/9": {
+    "reason": "Stacks from below, in south external wall",
+    "source": "ai"
+   },
+   "A/10": {
+    "reason": "Stacks from below, carries corridor spine beam",
+    "source": "ai"
+   },
+   "B/10": {
+    "reason": "Stacks from below, at stairwell corner",
+    "source": "ai"
+   },
+   "C/10": {
+    "reason": "Stacks from below, at stairwell corner",
+    "source": "ai"
+   },
+   "D/10": {
+    "reason": "Stacks from below, carries corridor spine beam",
+    "source": "ai"
+   },
+   "E/10": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "G/10": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "I/10": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "J/10": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "K/10": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "L/10": {
+    "reason": "Stacks from below, splits spine beam span",
+    "source": "ai"
+   },
+   "N/10": {
+    "reason": "Stacks from below, wall junction",
+    "source": "ai"
+   },
+   "O/10": {
+    "reason": "Stacks from below, wall junction",
+    "source": "ai"
+   },
+   "Q/10": {
+    "reason": "Stacks from below, corner of wall Q/10-Q/11",
+    "source": "ai"
+   },
+   "A/11": {
+    "reason": "North-east corner column, stacks from below",
+    "source": "ai"
+   },
+   "B/11": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "C/11": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "D/11": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "E/11": {
+    "reason": "Stacks from below, splits east ring beam span",
+    "source": "ai"
+   },
+   "G/11": {
+    "reason": "Stacks from below, splits east ring beam span",
+    "source": "ai"
+   },
+   "I/11": {
+    "reason": "Stacks from below, splits east ring beam span",
+    "source": "ai"
+   },
+   "J/11": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "K/11": {
+    "reason": "Stacks from below, at stair wall end",
+    "source": "ai"
+   },
+   "L/11": {
+    "reason": "Stacks from below, splits east ring beam span",
+    "source": "ai"
+   },
+   "N/11": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "O/11": {
+    "reason": "Stacks from below, carries roof ring beam",
+    "source": "ai"
+   },
+   "Q/11": {
+    "reason": "South-east corner column, stacks from below",
+    "source": "ai"
+   }
+  },
+  "beams": {
+   "P/1~Q/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "O/1~P/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "N/1~O/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "M/1~N/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "L/1~M/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "K/1~L/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "J/1~K/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "I/1~J/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "H/1~I/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "G/1~H/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "F/1~G/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "E/1~F/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "D/1~E/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "C/1~D/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "B/1~C/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "A/1~B/1": {
+    "reason": "Ring beam on west external wall, truss bearing",
+    "source": "ai"
+   },
+   "P/2~Q/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "O/2~P/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "N/2~O/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "M/2~N/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "L/2~M/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "K/2~L/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "J/2~K/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "I/2~J/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "H/2~I/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "G/2~H/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "F/2~G/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "E/2~F/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "D/2~E/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "C/2~D/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "B/2~C/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "A/2~B/2": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "N/3~O/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "M/3~N/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "L/3~M/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "K/3~L/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "J/3~K/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "I/3~J/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "H/3~I/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "G/3~H/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "F/3~G/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "E/3~F/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "D/3~E/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "C/3~D/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "B/3~C/3": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "N/9~O/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "M/9~N/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "L/9~M/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "K/9~L/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "J/9~K/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "I/9~J/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "H/9~I/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "G/9~H/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "F/9~G/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "E/9~F/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "D/9~E/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "C/9~D/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "B/9~C/9": {
+    "reason": "Inner ring beam at courtyard/veranda edge",
+    "source": "ai"
+   },
+   "P/10~Q/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "O/10~P/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "N/10~O/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "M/10~N/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "L/10~M/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "K/10~L/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "J/10~K/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "I/10~J/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "H/10~I/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "G/10~H/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "F/10~G/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "E/10~F/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "D/10~E/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "C/10~D/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "B/10~C/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "A/10~B/10": {
+    "reason": "Spine beam on corridor wall, truss bearing",
+    "source": "ai"
+   },
+   "P/11~Q/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "O/11~P/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "N/11~O/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "M/11~N/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "L/11~M/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "K/11~L/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "J/11~K/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "I/11~J/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "H/11~I/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "G/11~H/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "F/11~G/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "E/11~F/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "D/11~E/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "C/11~D/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "B/11~C/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "A/11~B/11": {
+    "reason": "Ring beam on east external wall, truss bearing",
+    "source": "ai"
+   },
+   "A/1~A/2": {
+    "reason": "Ring beam at north end of west wing",
+    "source": "ai"
+   },
+   "A/10~A/11": {
+    "reason": "Ring beam at north end of east wing",
+    "source": "ai"
+   },
+   "B/1~B/2": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/2~B/3": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/3~B/4": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/4~B/5": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/5~B/6": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/6~B/7": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/7~B/8": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/8~B/9": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/10~B/9": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "B/10~B/11": {
+    "reason": "Ring beam on north external wall of dormitory block",
+    "source": "ai"
+   },
+   "C/1~C/2": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/2~C/3": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/3~C/4": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/4~C/5": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/5~C/6": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/6~C/7": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/7~C/8": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/8~C/9": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/10~C/9": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "C/10~C/11": {
+    "reason": "Spine beam on internal wall C, truss bearing",
+    "source": "ai"
+   },
+   "D/1~D/2": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/2~D/3": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/3~D/4": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/4~D/5": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/5~D/6": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/6~D/7": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/7~D/8": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/8~D/9": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/10~D/9": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "D/10~D/11": {
+    "reason": "Ring beam at north courtyard edge and wing walls",
+    "source": "ai"
+   },
+   "M/2~M/3": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/3~M/4": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/4~M/5": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/5~M/6": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/6~M/7": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/7~M/8": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/8~M/9": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "M/10~M/9": {
+    "reason": "Ring beam at south courtyard edge, veranda roof",
+    "source": "ai"
+   },
+   "N/1~N/2": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/2~N/3": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/3~N/4": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/4~N/5": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/5~N/6": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/6~N/7": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/7~N/8": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/8~N/9": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/10~N/9": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "N/10~N/11": {
+    "reason": "Spine beam on internal wall N, truss bearing",
+    "source": "ai"
+   },
+   "O/1~O/2": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/2~O/3": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/3~O/4": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/4~O/5": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/5~O/6": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/6~O/7": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/7~O/8": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/8~O/9": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/10~O/9": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "O/10~O/11": {
+    "reason": "Ring beam on south external wall",
+    "source": "ai"
+   },
+   "Q/1~Q/2": {
+    "reason": "Ring beam at south end of west wing",
+    "source": "ai"
+   },
+   "Q/10~Q/11": {
+    "reason": "Ring beam at south end of east wing",
+    "source": "ai"
+   }
+  },
+  "slabs": {},
+  "sizes": {},
+  "notes": "Roof plan shows a hipped roof on trusses throughout, so no roof slab; ring beams run on all external walls and on the internal corridor/spine walls (grids 2 and 10, rows C and N) where trusses bear, plus the inner ring round the courtyard for the veranda roof. All columns are carried up from V06 so nothing is transferred; no water tank position was shown, so if a tank is required over the stair at J-K/1-2 or J-K/10-11 tell me and I will add a tank base and extra beams. No transverse tie beams were added in the wings - trusses at about 1.2m centres bear directly on the grid 1/2/3 and 9/10/11 ring beams."
+ }
+]

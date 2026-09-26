@@ -16,3 +16,5 @@ input_dwgs/*.dwl2
 input_dwgs/_wizard/
 *.oracle.json
 *.oracle.geometry.json.gz
+projects/
+input_dwgs/uploads/

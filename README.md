@@ -8,13 +8,32 @@ Claude propose.
 
 This file is for developers. End users should read [HOW TO USE.md](HOW%20TO%20USE.md).
 
+## Oracle Studio (what the launcher runs)
+
+`Launch Oracle.bat` (or `python -m oracle.studio`) starts **Oracle Studio**: a local web app that turns an
+architectural DWG/DXF into a structural General Arrangement. The split of work is the point of the design:
+
+- **Code reads the drawing and owns the geometry.** It finds the plans, reads the structural grid and its
+  bubble labels (or derives one from the walls), lines every storey up on one building grid, and measures
+  which grid segments carry walls on each floor.
+- **Claude makes the layout judgment.** It sees each plan as an image with the grid drawn on it, plus the
+  measured facts, and places columns, beams and slabs. The response schema restricts every reference to
+  grid intersections that exist, so nothing floats off the grid.
+- **Code computes the numbers and the checks.** It splits beams into members at supports, merges slab bays
+  into panels, sets preliminary BS 8110 sizes, accumulates column loads, and checks the scheme (unsupported
+  ends, long spans, free-standing columns, walls above with no beam). The same code runs whether Claude or
+  the engineer made the change.
+
+The engineer edits by hand (column, beam, slab and erase tools, undo/redo) or by asking Claude in plain
+words, then exports a layered DXF, PNGs and a CSV schedule. See [docs/STUDIO.md](docs/STUDIO.md).
+
 ## Current status
 
 Oracle V2 is a transition, and the repository holds two things side by side:
 
-1. **The legacy application** (Python scripts at the repository root). It works today and is the
-   only thing the launcher runs. It is a prototype: modules pass loosely structured dicts and JSON files
-   to each other, and Claude produces the layout and the member design.
+1. **The legacy application** (Python scripts at the repository root), now started by
+   `Launch Oracle (classic wizard).bat`. It is a prototype: modules pass loosely structured dicts and JSON
+   files to each other, and Claude produces the layout and the member design with no calculation checking it.
 2. **The V2 engineering core** (`oracle/core/`), Phase 1. A validated, serialisable domain model of a
    project: building (levels, nodes, columns, beams, slabs, walls, stairs, foundations, openings), design
    basis, engineering decisions, engineering issues, saved as versioned JSON. **Nothing in the legacy
@@ -63,6 +82,7 @@ oracle-v2/
     ingestion/             DWG/DXF -> neutral DrawingDocument (Phase 3; the only ezdxf reader)
     interpretation/        architectural drawing intelligence (Phase 3): views, levels, units, layers, reconciliation, CLI
     application/           service layer for the architectural workflow (session, read models, preview model); no toolkit, no CAD library
+    studio/                Oracle Studio: the web app the launcher runs (sheet, grid, GA rules, AI, export, server, web/)
     structural_intent/     Phase 4: structural-intent proposals from approved architecture, and the builder into the BuildingModel (oracle.core only)
     ui/                    Tkinter architectural workspace (imports oracle.application only)
   tests/                   unit tests for oracle.core; fixtures/legacy_samples/ has reference JSON
@@ -93,11 +113,13 @@ single-floor path asks Claude to lay out the structure from an architectural dra
 Requires Python 3.11 or newer and `pip install -r requirements.txt`.
 
 ```
-Launch Oracle.bat            # double-click; or:
-python oracle_wizard.py      # same wizard, with a console
+Launch Oracle.bat                     # Oracle Studio in the browser; or:
+python -m oracle.studio               # the same, from a console (--port, --no-browser)
+Launch Oracle (classic wizard).bat    # the legacy Tkinter wizard; or: python oracle_wizard.py
 ```
 
-The first run asks for an Anthropic API key and stores it in a local `.env` file.
+Studio asks for an Anthropic API key on its home screen the first time, checks it, and stores it in the
+local, gitignored `.env` file.
 
 Optional external software:
 

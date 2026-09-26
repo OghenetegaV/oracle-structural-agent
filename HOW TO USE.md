@@ -1,138 +1,86 @@
 # How to use Oracle
 
-Oracle turns an architectural drawing into a structural detail drawing —
-columns, beams, reinforcement, and a bar bending schedule — in one guided
-walkthrough. No commands, no code.
+Oracle Studio turns an architect's DWG or DXF into a structural **General Arrangement (GA)**: the grid, columns, beams and slab panels for every floor, with preliminary sizes and a list of things to check. Claude lays it out the way an engineer would sketch it over the plans, and you review and adjust it before exporting a GA drawing for AutoCAD.
 
-## What you need before you start
+## Before you start (once per computer)
 
-**Always required:**
-1. **Python 3.11 or newer**, installed on your computer. If you're not sure, open a
-   PowerShell window and type `python --version` — if that shows a version
-   number, you're set. Otherwise download it from [python.org](https://www.python.org/downloads/)
-   (tick "Add python.exe to PATH" during install).
-2. **The Python packages Oracle depends on.** Open PowerShell in the Oracle
-   folder and run:
+1. **Python 3.11 or newer.** Open PowerShell and type `python --version`. If there's no version number, install Python from [python.org](https://www.python.org/downloads/) and tick "Add python.exe to PATH".
+2. **Oracle's packages.** Open PowerShell in the Oracle folder and run:
    ```
    pip install -r requirements.txt
    ```
-   This is a one-time step (per computer).
-3. **A Claude API key**, from [console.anthropic.com](https://console.anthropic.com/).
-   Oracle asks for this once, the first time you run it, and remembers it —
-   you never type it again or share it with anyone by pasting it into a chat.
+3. **The free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter)**, if your drawings are `.dwg`. With `.dxf` you don't need it.
+4. **An Anthropic API key** from [console.anthropic.com](https://console.anthropic.com/). Studio asks for it on first run.
 
-**Optional, only if you want these specific features:**
+## Starting Studio
 
-| Feature | What you need |
+Double-click **`Launch Oracle.bat`**. A small black window opens (keep it open while you work; close it to stop Studio), and Studio opens in your web browser. Everything runs on your computer. The only thing sent over the internet is what Claude is asked, when you ask it.
+
+The first time, the home screen shows **Connect Claude**. Paste your API key and press Connect. Studio checks it with Anthropic, then saves it in the `.env` file in the Oracle folder.
+
+## The four steps
+
+### 1. Drawing
+Drop a `.dwg` or `.dxf` onto the page, or pick one from **Recent drawings**. Drawings you have already worked on say **GA in progress**: click Continue to carry on where you stopped.
+
+### 2. Plans
+Studio shows the whole sheet and ticks the main floor plans it found (it leaves out blow-ups, furniture plans, elevations and sections). Tick or untick views, or click them on the sheet, and use the arrows to put the floors in order from bottom to top.
+
+Each ticked floor gets its own **framing level**. Its columns rise through that floor, and its beams and slab make the floor above. So the ground floor plan carries the **first floor framing**, and the top floor carries the **roof framing**. The roof plan is shown to Claude so it knows the roof shape.
+
+The grid card tells you whether the structural grid was read from the drawing or had to be worked out from the walls. Everything Claude places snaps to this grid.
+
+### 3. General arrangement
+The first time, press **Generate the GA**. You can tell Claude anything first ("keep spans under 6 m", "the courtyard stays open"). It usually takes 2 to 6 minutes, and you can watch Claude's reasoning as it works. Tick **Take extra care** for a slower, more careful pass.
+
+When it's done:
+
+- **Claude's scheme** (Assistant tab) explains the layout and what it was unsure about.
+- **Checks** lists what Oracle found wrong or worth a look: beams with nothing to sit on, long spans, columns standing in rooms or stairs, walls above with no beam under them, columns with nothing below. Click one to jump to it on the drawing.
+- **Schedule** lists every column, beam and slab panel with its size. Click a row to find it.
+- **Details** shows the selected element: why Claude put it there, its span or load, and its size, which you can change.
+
+Changing the GA by hand (keyboard shortcut in brackets):
+
+| Tool | What it does |
 |---|---|
-| Real STAAD.Pro structural analysis (Step 5) | STAAD.Pro V8i SS6 installed and running, plus a 32-bit Python 3.11 install (see "STAAD.Pro setup" below). Without this, Oracle uses a fast built-in estimate instead — the wizard explains the trade-off when you get there. |
-| Opening a `.dwg` drawing as input, or getting a `.dwg` (not just `.dxf`) as output | The free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter) |
-| Viewing/printing the finished drawing | AutoCAD, or any DWG/DXF viewer |
+| **Select** (V) | Click anything to see its details. Drag to pan, scroll to zoom, double-click to fit. |
+| **Column** (C) | Click a grid intersection to add or remove a column. |
+| **Beam** (B) | Click a grid segment to add or remove a beam, or drag from one intersection to another along a grid line. |
+| **Slab** (S) | Click a bay to add or remove slab, or drag across several bays. |
+| **Erase** (E) | Click a column, beam or slab to remove it. |
+| **Measure** (M) | Click two points to get the distance, with Δx and Δy. It snaps to grid intersections, columns and wall corners; hold Shift to keep the line straight; Esc clears it. |
 
-## First-time setup
+Grid-to-grid dimensions (bay by bay, and overall) run along the top and left of the plan, and are in the exported DXF and pictures too. Use the **Show** list on the left to turn off anything you don't need, including the architecture itself, the dimensions and the room names.
 
-1. Install Python (if you don't have it) and run `pip install -r requirements.txt` once.
-2. Double-click **`Launch Oracle.bat`**.
-3. The first time, a small window asks for your Claude API key — paste it in and click
-   "Save and continue". This is saved locally to a file called `.env` in the
-   Oracle folder and is never sent anywhere except to Claude when Oracle asks
-   it a question on your behalf.
+**Ctrl+Z** undoes and **Ctrl+Y** redoes (Claude's changes too). Keys **1**, **2**… switch levels. **Delete** removes the selected element.
 
-That's it — every time after this, just double-click `Launch Oracle.bat`.
+Or ask Claude in the Assistant tab, in plain words: "remove the column at N/6", "add beams under all the walls above", "why is there a column at D/3?". It changes the GA (you can undo it) and tells you what it did and why.
 
-### STAAD.Pro setup (optional, for Step 5's real analysis)
+### 4. Export
+- **GA drawing (DXF)**: every framing level side by side on standard `S-` layers (grid, columns, beams with tags, slab panels, titles and a schedule), with the architecture as a faded underlay if you want it.
+- **Pictures (PNG)** of each level, to share or mark up.
+- **Schedule (CSV)** of every element, for Excel.
 
-STAAD.Pro V8i SS6's automation interface is 32-bit only, so it needs its own
-Python install separate from the one you use for everything else:
+## About the sizes
 
-1. Download the 32-bit Python 3.11 installer from python.org (the one *without*
-   "amd64" in the filename) and install it to `C:\Python311-32`.
-2. Open PowerShell **as Administrator** and run:
-   ```
-   C:\Python311-32\python.exe -m pip install pywin32
-   C:\Python311-32\python.exe -c "import pythoncom; t=pythoncom.LoadTypeLib(r'<path to your STAAD install>\OpenSTAAD\openstaad.dll'); pythoncom.RegisterTypeLib(t, r'<path to your STAAD install>\OpenSTAAD\openstaad.dll'); print('Registered OK')"
-   ```
-   (Replace `<path to your STAAD install>` with wherever STAAD.Pro V8i SS6 is
-   installed, e.g. `C:\SProV8i SS6`.)
-3. Open STAAD.Pro V8i SS6 and leave it running before you reach Step 5 in Oracle.
+Studio's sizes are **preliminary**, for scheming: beam depths from BS 8110 span/depth rules of thumb, slab thickness from the short span, and column sizes from a tributary load of 12 kN/m² per floor. They are not a design. Every element says whether its size came from the rule or from you.
 
-If any of this isn't set up, just choose "Use the quick estimate instead" in
-Step 5 — the rest of the wizard works exactly the same either way.
+## Where things are saved
 
-## Walking through the wizard
+- `projects/<drawing name>.studio.json`: your GA, saved automatically after every change. Open the same drawing again to carry on.
+- `projects/exports/`: the DXF files you exported.
+- `input_dwgs/uploads/`: drawings you dropped onto the page.
+- `.env`: your API key. Never share this file, and delete it before giving the Oracle folder to someone else. They should use their own key.
 
-1. **Select drawing** — browse to your architectural DXF or DWG file (with
-   walls, columns, and gridlines on layers named `Walls`, `Columns`, `Gridlines`).
-2. **Check what we found** — confirms Oracle read your drawing correctly.
-3. **A few quick questions** — storey height, how the floor will be used
-   (sets the design load), slab thickness, and material choice for columns
-   and beams (concrete or steel, and their grades). There's also a free-text
-   box for anything else worth telling the engineer — write it like you'd
-   tell a colleague.
-4. **Structural layout** — Claude proposes columns, beams, and slabs. You'll
-   see a sketch of the layout alongside the numbers, plus a "Regenerate"
-   button if you want another pass.
-5. **Structural analysis** — choose real STAAD.Pro analysis or the quick
-   estimate.
-6. **Element design** — sizing and reinforcement (or steel sections) for
-   every column and beam.
-7. **Detail drawing** — Oracle builds the finished drawing (plan, bar marks,
-   bar bending schedule) and saves it as a DWG. Click "Open the folder" to
-   find it.
+## Adapting Claude to your office
 
-## Two things available from any step, not just in the flow
+Claude's engineering guidance is in `oracle/studio/prompts/ga_engineer.md`: wall types, preferred spans, beams under walls, roof framing, and so on. It is plain English, so you can edit it to match how your office works, and Studio uses it from the next GA you generate.
 
-Once a layout exists (after Step 4), two buttons appear in the top-right corner:
+## The classic wizard
 
-- **📝 Layout & Notes** — opens a clickable plan of your layout. Click any
-  column, beam, or slab to attach a note to it specifically ("thicken this
-  slab", "double-check this column"). Elements with a note show a small
-  orange dot. Notes are applied the next time you regenerate the layout or
-  the design — add them whenever you think of them, you don't need to be on
-  a particular step.
-- **💬 Ask Claude** — a persistent chat window. Ask questions about the
-  project as it stands (Claude can see what's been generated so far) or type
-  instructions directly — anything you say here is also carried forward into
-  later layout/design generation, the same way the Step 3 notes box and
-  per-element notes are.
-
-## Where things get saved
-
-Everything lands inside the Oracle folder:
-
-- `output_json/` — the layout, forces, and design data, as JSON
-- `output_dwg/` — the finished detail drawing (`.dwg`, plus the `.dxf` it was built from)
-- `output_lisp/` — an AutoCAD LISP script (`oracle_details.lsp`) that places the
-  same bar marks onto a drawing you already have open in AutoCAD, as an
-  alternative to the standalone DWG
-- `.env` — your saved API key (never share this file with anyone, or check it
-  into any shared/version-controlled folder)
-
-## Sharing Oracle with someone else
-
-You can hand someone the whole Oracle folder (zipped, on a shared drive,
-however you'd normally share files) and they can use it independently, as
-long as they:
-
-1. Have Python 3.11+ installed.
-2. Run `pip install -r requirements.txt` once.
-3. Have their **own** Claude API key (don't share yours — each person should
-   get their own from console.anthropic.com; the wizard asks for it on first
-   run).
-4. Optionally set up STAAD.Pro per the section above, if they want real
-   analysis rather than the quick estimate.
-
-**Before sharing, delete the `.env` file** (or make sure it isn't included) —
-that's where your personal API key is stored, and it shouldn't travel with
-the folder. Everything in `output_json/`, `output_dwg/`, `output_lisp/`,
-`output_staad/`, and `logs/` is just generated project data — safe to leave
-out of a shared copy too, since it's specific to whatever you last worked on
-and gets rebuilt automatically as they use the wizard.
+The earlier step-by-step wizard (STAAD.Pro analysis, member design, detailing) is still there. Double-click **`Launch Oracle (classic wizard).bat`**. Its member design is written by Claude and is **not checked by any calculation**, so treat its sizes and reinforcement as unverified. STAAD.Pro needs a 32-bit Python 3.11 at `C:\Python311-32` with `pywin32`; without it the wizard uses a quick estimate.
 
 ## If something goes wrong
 
-Every error the wizard shows is meant to explain what actually happened, not
-just "something broke." If you hit one that doesn't make sense, or the
-wizard looks visually broken, that's worth reporting back — screenshot the
-error dialog (there's usually a "technical details" section you can expand)
-rather than just describing it from memory.
+Studio explains errors in plain words at the bottom right of the page. If the page itself looks broken, keep the black Studio window open, take a screenshot of it and of the page, and report both.

@@ -145,14 +145,17 @@ class TranslationHappensAtTheIngestionBoundary(unittest.TestCase):
                 offenders[path.name] = hits[:3]
         self.assertEqual(offenders, {})
 
-    def test_only_the_reader_imports_the_cad_library(self):
+    def test_only_the_ingestion_boundary_and_the_ga_writer_import_the_cad_library(self):
+        """Drawings are read only in oracle.ingestion (the reader, and the linework loader beside it); the one
+        place that writes a DXF is Studio's GA export. Nothing that interprets or decides touches ezdxf."""
         importers = []
         for path in (REPO_ROOT / "oracle").rglob("*.py"):
             for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) else []
                 if any(x.split(".")[0] == "ezdxf" for x in names):
                     importers.append(path.relative_to(REPO_ROOT).as_posix())
-        self.assertEqual(sorted(set(importers)), ["oracle/ingestion/dxf_reader.py"])
+        self.assertEqual(sorted(set(importers)),
+                         ["oracle/ingestion/dxf_reader.py", "oracle/ingestion/render.py", "oracle/studio/export.py"])
 
     def test_the_declared_unit_is_translated_by_the_reader_not_by_the_interpreter(self):
         doc = Sheet(units="inch").document()
