@@ -1,0 +1,223 @@
+                                                                 PAGE NO.    1
+
+
+
+             ****************************************************        
+             *                                                  *        
+             *           STAAD.Pro V8i SELECTseries6            *        
+             *           Version  20.07.11.33                   *        
+             *           Proprietary Program of                 *        
+             *           Bentley Systems, Inc.                  *        
+             *           Date=    SEP 27, 2026                  *        
+             *           Time=     1: 8:25                      *        
+             *                                                  *        
+             *      USER ID:                                    *        
+             ****************************************************        
+
+
+
+     1. STAAD SPACE
+INPUT FILE: C:\Users\user\AppData\Local\Temp\claude\c--Users-user-Documents-Documents-FrontEnd-Dev-ora.. .STD
+     2. START JOB INFORMATION
+     3. ENGINEER DATE 27-SEP-26
+     4. END JOB INFORMATION
+     5. INPUT WIDTH 79
+     6. UNIT METER KN
+     7. JOINT COORDINATES
+     8. 1 0 0 0; 2 5 0 0; 3 10 0 0; 4 0 3 0; 5 5 3 0; 6 10 3 0
+     9. MEMBER INCIDENCES
+    10. 1 1 4; 2 2 5; 3 3 6; 4 4 5; 5 5 6
+    11. DEFINE MATERIAL START
+    12. ISOTROPIC CONCRETE
+    13. E 2.17185E+007
+    14. POISSON 0.17
+    15. DENSITY 23.5616
+    16. ALPHA 1E-005
+    17. DAMP 0.05
+    18. END DEFINE MATERIAL
+    19. MEMBER PROPERTY BRITISH
+    20. 1 TO 3 PRIS YD 0.3 ZD 0.3
+    21. 4 5 PRIS YD 0.45 ZD 0.225
+    22. CONSTANTS
+    23. MATERIAL CONCRETE ALL
+    24. SUPPORTS
+    25. 1 TO 3 FIXED
+    26. LOAD 1 LOADTYPE DEAD TITLE DEAD
+    27. SELFWEIGHT Y -1
+    28. MEMBER LOAD
+    29. 4 5 UNI GY -20
+    30. LOAD 2 LOADTYPE LIVE TITLE LIVE
+    31. MEMBER LOAD
+    32. 4 5 UNI GY -10
+    33. LOAD COMBINATION 3 ULS
+    34. 1 1.4 2 1.6
+    35. PERFORM ANALYSIS
+     STAAD SPACE                                              -- PAGE NO.    2
+        
+
+
+
+            P R O B L E M   S T A T I S T I C S
+            -----------------------------------
+
+     NUMBER OF JOINTS          6  NUMBER OF MEMBERS       5
+     NUMBER OF PLATES          0  NUMBER OF SOLIDS        0
+     NUMBER OF SURFACES        0  NUMBER OF SUPPORTS      3
+
+ 
+           SOLVER USED IS THE OUT-OF-CORE BASIC SOLVER
+ 
+     ORIGINAL/FINAL BAND-WIDTH=     3/     3/     12 DOF
+   TOTAL      PRIMARY LOAD CASES =     2, TOTAL DEGREES OF FREEDOM =      18
+   TOTAL LOAD COMBINATION  CASES =     1  SO FAR.
+     SIZE OF STIFFNESS MATRIX =        1 DOUBLE  KILO-WORDS
+     REQRD/AVAIL. DISK SPACE  =     12.0/ 282640.1 MB
+
+
+
+
+    36. LOAD LIST 3
+    37. SECTION 0.2 0.4 0.5 0.6 0.8 ALL
+
+   ***WARNING*** MORE THAN 5 TOTAL OR 3 INTERMEDIATE SECTIONS PROVIDED.
+   MAXIMUM ALLOWED SECTIONS ARE ONLY USED.
+
+    38. PRINT SECTION FORCES ALL
+ SECTION  FORCES   ALL              
+     STAAD SPACE                                              -- PAGE NO.    3
+        
+
+
+
+   MEMBER FORCES AT INTERMEDIATE SECTIONS
+   --------------------------------------
+   ALL UNITS ARE -- KN   METE
+
+ MEMB  LOAD  SEC       AXIAL   SHEAR-Y   SHEAR-Z       MOM-Y       MOM-Z
+
+
+
+     1    3  0.20     108.13    -19.65      0.00        0.00       -7.44
+             0.40     106.35    -19.65      0.00        0.00        4.35
+             0.50     105.46    -19.65      0.00        0.00       10.24
+
+     2    3  0.20     278.51      0.00      0.00        0.00        0.00
+             0.40     276.73      0.00      0.00        0.00        0.00
+             0.50     275.84      0.00      0.00        0.00        0.00
+
+     3    3  0.20     108.13     19.65      0.00        0.00        7.44
+             0.40     106.35     19.65      0.00        0.00       -4.35
+             0.50     105.46     19.65      0.00        0.00      -10.24
+
+     4    3  0.20      19.65     53.67      0.00        0.00      -37.62
+             0.40      19.65      6.33      0.00        0.00      -67.62
+             0.50      19.65    -17.34      0.00        0.00      -64.86
+
+     5    3  0.20      19.65     88.35      0.00        0.00       14.41
+             0.40      19.65     41.01      0.00        0.00      -50.27
+             0.50      19.65     17.34      0.00        0.00      -64.86
+
+
+   ************** END OF LATEST ANALYSIS RESULT **************
+
+
+    39. PRINT MEMBER FORCES ALL
+ MEMBER   FORCES   ALL              
+     STAAD SPACE                                              -- PAGE NO.    4
+        
+
+
+
+   MEMBER END FORCES    STRUCTURE TYPE = SPACE
+   -----------------
+   ALL UNITS ARE -- KN   METE     (LOCAL )
+
+  MEMBER  LOAD  JT     AXIAL   SHEAR-Y  SHEAR-Z   TORSION     MOM-Y      MOM-Z
+
+
+
+      1    3     1    109.91    -19.65     0.00      0.00      0.00     -19.23
+                 4   -101.01     19.65     0.00      0.00      0.00     -39.71
+
+      2    3     2    280.29      0.00     0.00      0.00      0.00       0.00
+                 5   -271.39     -0.00     0.00      0.00      0.00       0.00
+
+      3    3     3    109.91     19.65     0.00      0.00      0.00      19.23
+                 6   -101.01    -19.65     0.00      0.00      0.00      39.71
+
+      4    3     4     19.65    101.01     0.00      0.00      0.00      39.71
+                 5    -19.65    135.69     0.00      0.00      0.00    -126.43
+
+      5    3     5     19.65    135.69     0.00      0.00      0.00     126.43
+                 6    -19.65    101.01     0.00      0.00      0.00     -39.71
+
+
+   ************** END OF LATEST ANALYSIS RESULT **************
+
+
+    40. PRINT SUPPORT REACTION ALL
+ SUPPORT  REACTION ALL              
+     STAAD SPACE                                              -- PAGE NO.    5
+        
+
+
+
+   SUPPORT REACTIONS -UNIT KN   METE    STRUCTURE TYPE = SPACE
+   -----------------
+
+ JOINT  LOAD   FORCE-X   FORCE-Y   FORCE-Z     MOM-X     MOM-Y     MOM Z
+
+
+      1    3     19.65    109.91      0.00      0.00      0.00    -19.23
+      2    3      0.00    280.29      0.00      0.00      0.00      0.00
+      3    3    -19.65    109.91      0.00      0.00      0.00     19.23
+
+
+   ************** END OF LATEST ANALYSIS RESULT **************
+
+
+    41. PRINT JOINT DISPLACEMENTS ALL
+ JOINT    DISPLACE ALL              
+     STAAD SPACE                                              -- PAGE NO.    6
+        
+
+
+
+   JOINT DISPLACEMENT (CM   RADIANS)    STRUCTURE TYPE = SPACE
+   ------------------
+
+ JOINT  LOAD   X-TRANS   Y-TRANS   Z-TRANS   X-ROTAN   Y-ROTAN   Z-ROTAN
+
+
+      1    3     0.0000    0.0000    0.0000    0.0000    0.0000    0.0000
+      2    3     0.0000    0.0000    0.0000    0.0000    0.0000    0.0000
+      3    3     0.0000    0.0000    0.0000    0.0000    0.0000    0.0000
+      4    3     0.0045   -0.0162    0.0000    0.0000    0.0000   -0.0021
+      5    3     0.0000   -0.0423    0.0000    0.0000    0.0000    0.0000
+      6    3    -0.0045   -0.0162    0.0000    0.0000    0.0000    0.0021
+
+
+   ************** END OF LATEST ANALYSIS RESULT **************
+
+
+    42. FINISH
+
+
+             *********** END OF THE STAAD.Pro RUN ***********         
+
+               **** DATE= SEP 27,2026   TIME=  1: 8:27 ****
+
+     STAAD SPACE                                              -- PAGE NO.    7
+        
+         ************************************************************
+         *   For technical assistance on STAAD.Pro, please visit    *
+         *   http://selectservices.bentley.com/en-US/               *
+         *                                                          *
+         *   Details about additional assistance from               *
+         *   Bentley and Partners can be found at program menu      *
+         *   Help->Technical Support                                *
+         *                                                          *
+         *      Copyright (c) 1997-2015 Bentley Systems, Inc.        
+         *                http://www.bentley.com                    *
+         ************************************************************
+                                                                     

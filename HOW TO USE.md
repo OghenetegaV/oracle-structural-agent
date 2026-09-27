@@ -20,10 +20,17 @@ The first time, a short animated tour shows how Studio works. Reopen it any time
 
 The first time, the home screen shows **Connect Claude**. Paste your API key and press Connect. Studio checks it with Anthropic, then saves it in the `.env` file in the Oracle folder.
 
-## The four steps
+## The six steps
 
 ### 1. Drawing
 Drop a `.dwg` or `.dxf` onto the page, or pick one from **Recent drawings**. Drawings you have already worked on say **GA in progress**: click Continue to carry on where you stopped.
+
+If the drawing is **already a structural GA** (views titled General Arrangement, column and beam layers, no walls), Studio says so and asks what you want:
+
+- **Use this GA**: Studio reads its grid, columns, beams and slabs (each GA view becomes a framing level; slab wherever beams close an area, openings marked with an X or the word VOID left open, no roof slab unless one is drawn) and takes you to the GA step. From there, check it and go to Design.
+- **Create a new GA**: Studio treats the drawing as architecture and you carry on to Plans as usual.
+
+Studio asks only once per drawing.
 
 ### 2. Plans
 Studio shows the whole sheet and ticks the main floor plans it found (it leaves out blow-ups, furniture plans, elevations and sections). Tick or untick views, or click them on the sheet, and use the arrows to put the floors in order from bottom to top.
@@ -50,6 +57,7 @@ Changing the GA by hand (keyboard shortcut in brackets):
 | **Column** (C) | Click a grid intersection to add or remove a column. |
 | **Beam** (B) | Click a grid segment to add or remove a beam, or drag from one intersection to another along a grid line. |
 | **Slab** (S) | Click a bay to add or remove slab, or drag across several bays. |
+| **Grid** (G) | Add a grid line of your own. Click where it should go, choose vertical or horizontal, set its distance from any grid line (e.g. 1 500 mm right of 3) and, if you like, its label (else 3a). Beams and slabs it crosses are split at it, so you can put columns and beams on it. The same box lists the lines you added, each with **remove** (refused while a column stands on it). Undo works too. |
 | **Erase** (E) | Click a column, beam or slab to remove it. |
 | **Measure** (M) | Click two points to get the distance, with Δx and Δy. It snaps to grid intersections, columns and wall corners; hold Shift to keep the line straight; Esc clears it. |
 
@@ -59,19 +67,119 @@ Grid-to-grid dimensions (bay by bay, and overall) run along the top and left of 
 
 Or ask Claude in the Assistant tab, in plain words: "remove the column at N/6", "add beams under all the walls above", "why is there a column at D/3?". It changes the GA (you can undo it) and tells you what it did and why.
 
-### 4. Export
+#### The roof
+The roof is framed economically, by the office's rules, and not by Claude directly:
+
+1. Perimeter beams all round the roof, with the perimeter columns of the floor below carried up to them.
+2. The direction the water flows, read from the architect's roof plan. Claude reads it when it lays out the GA, one zone per flow direction or pitch.
+3. The walls perpendicular to the flow carry the roof.
+4. Wherever two of those walls are more than 6 m apart, a beam goes in between, with columns to carry it. If there is no grid line in the gap, Studio adds one (for example **1a**). Those columns go only where the floor below has a beam or column, and in a wall where possible.
+
+Select the **Roof framing** level to see the flow zones, drawn on the plan with purple arrows. You can change a zone's direction, remove a zone, or add one (two grid intersections and a direction), then press **Frame the roof by the rules**. **Ask Claude to read the roof plan** reads the flow again. On the Design step, each support carries the roof over half the gap to its neighbours; a wall passes its share to the floor beam under it.
+
+These rules are also written in `oracle/studio/prompts/ga_engineer.md` under "The roof".
+
+### 4. Design (STAAD.Pro and BS 8110)
+Check the **design basis** on the left: concrete and steel grades, covers, floor-to-floor heights, how deep the foundations are, and the loads (finishes, partitions, imposed, roof, walls). It is saved as you type.
+
+Press **Analyse in STAAD and design**. Oracle writes the STAAD.Pro model from your GA:
+- every column and beam;
+- the slabs as **plates** (a mesh of about 1 m squares joined to the beams), loaded with their finishes, partitions and imposed load as pressures, plus their own weight;
+- **pinned foundations**;
+- beams **pinned at their discontinuous ends** and continuous over interior supports;
+- eccentric columns with **member offsets**;
+- the walls of the floor above on the beams under them, and the roof;
+- **pattern loading** (BS 8110 cl 3.2.1.2.2): all bays loaded, plus alternate bays across x, across y and chequerboards at 1.4Gk + 1.6Qk with the others at 1.0Gk. Every beam and column is designed for the envelope, and each beam's calculation says which arrangement governed.
+
+**Imposed loads by use.** Each slab panel's imposed load comes from what the floor is used for (BS 6399-1 Table 1). Oracle reads it from the room names on the architectural plan of that floor:
+
+| Use | kN/m² |
+| --- | --- |
+| Bedrooms, dormitories | 1.5 |
+| Toilets, bathrooms, "Conv." | 2.0 |
+| Offices, porter's office | 2.5 |
+| Corridors, foyers, porches, stairs | 3.0 |
+| Common rooms, lounges, kitchens | 3.0 |
+| Stores | 5.0 |
+| Plant | 7.5 |
+
+A panel covering several uses gets the heaviest. A room's name is usually written once, so a panel with no name inside it takes the nearest name it can "see" without crossing a wall; these are marked *nearby* for you to check. Click a slab to see its use and where it came from, and change it with the **Use** list. Turn on **Imposed loads by use** in the layer list to colour the slabs by use and show each panel's load. STAAD.Pro's engine analyses it in the background (you do not need to open STAAD), and Oracle designs every beam and column to BS 8110 from the results.
+
+- The tables show each member's forces, bars, links and whether it passes. Click one to see the calculation clause by clause, with the bending moment diagram for beams.
+- **After every design, the GA is updated.** Any member that fails gets the next standard section, and any slab that needs to be thicker gets that thickness. Oracle then analyses again, until nothing changes (at most six rounds). The page lists what changed, and Undo takes it back.
+- **Open in STAAD.Pro** opens the same model in the STAAD program if you want to look at it there; **Download .std** saves the STAAD input file.
+
+STAAD.Pro V8i cannot do BS 8110 concrete design in the background, so the design (and the bar choices the detail drawings need) is Oracle's. Pattern loading and wind are not included yet.
+
+### 5. Details (the detail drawings)
+Fill in the **Title block** card first. It holds the project title, location, and who drew, checked and approved the drawings, with dates, and appears on every sheet. The company logo, client logo and project code boxes are left empty for you to fill in on the drawing.
+
+Press **Make the detail drawings**. From the Design step's results, Oracle designs what STAAD does not:
+- the pad footings, from the support reactions and the soil's bearing pressure;
+- every slab panel, with the BS 8110 Table 3.14 and 3.12 coefficients;
+- the staircases, laid out as dog-legs in the stair zones of the plans.
+
+It then details every member to BS 8110, BS 8666 and the Standard Method of Detailing:
+
+| Drawing | What it shows |
+| --- | --- |
+| S-101 Foundations | Footing layout, a detail of each footing type (plan and section with starters, kicker and lap), schedule of footings |
+| S-201 Beams | Every continuous beam in elevation with its support bars, hangers, bottom bars and link zones, and its sections. Identical beams are drawn once and the others listed as similar |
+| S-301 Columns | Column types from footing to roof: elevations with kickers, laps and link zones, and a section of every storey |
+| S-401 Slabs | Bottom and top reinforcement plans of each floor, typical support details, and a schedule of the panels with their design |
+| S-501 Staircases | A plan of each stair type and a section through each flight, with the bars at the kinks, and the design summary |
+
+Every drawing has its notes, title block and **bar bending schedule** (on the drawing and as a CSV for Excel). Pick a drawing to page through its sheets (the first view of a sheet takes a few seconds to draw). Download each DXF and schedule, or everything in one **ZIP**.
+
+**Notes for the engineer** list anything to act on, for example a slab that needs more than the GA's thickness (it is detailed at the thickness that works; change the GA to match). If you change the GA after designing, the Details step asks you to run the design again first, so the drawings always match the design.
+
+How each drawing is made is written down in plain English in `oracle/studio/skills/` (one folder per drawing: `beam-detailing`, `column-detailing`, `slab-detailing`, `staircase-detailing`, `foundation-detailing`). The rules there are the ones the code follows.
+
+### 6. Export
 - **GA drawing (DXF)**: every framing level side by side on standard `S-` layers (grid, columns, beams with tags, slab panels, titles and a schedule), with the architecture as a faded underlay if you want it.
 - **Pictures (PNG)** of each level, to share or mark up.
 - **Schedule (CSV)** of every element, for Excel.
 
 ## About the sizes
 
-Studio's sizes are **preliminary**, for scheming: beam depths from BS 8110 span/depth rules of thumb, slab thickness from the short span, and column sizes from a tributary load of 12 kN/m² per floor. They are not a design. Every element says whether its size came from the rule or from you.
+Every member starts at the standard initial size: **columns 225 × 225, beams 225 × 450, roof beams 225 × 300, slabs 150 mm**. These go into STAAD.Pro, and the BS 8110 design on the Design step confirms them or enlarges them, always to the office's standard sections:
+
+- **Beams:**
+  - depths 300, 450, 600 or 750 mm, and 900 only where nothing shallower works;
+  - widths 225, 250, 300 or 350 mm;
+  - a beam is made deeper first, and wider only when no depth up to 750 will do.
+- **Columns:**
+  - 225 × 225, then 225 × 300, 225 × 350, 225 × 450;
+  - then wider: 250, 300, 350, 400, 450 …, with the length growing in 50 mm steps (600, 650, 700 …);
+  - never longer than four times the width, because that is a wall, not a column (BS 8110 cl 1.2.4.1).
+
+  A rectangular column lies **along its wall**. Where it is longer than the wall is thick, or stands at a wall end or corner, it moves off the grid so its faces line up with the wall: an **eccentric column**. The drawing shows it where it really is, and STAAD models the offset.
+
+The size boxes (click a member) offer only these sections. Every size says who set it: the initial size, the design, or you (sizes changed by the design or by you show in blue in the Schedule).
+
+## The office's bars
+
+| Member | Longitudinal / main bars | Links / spacing |
+| --- | --- | --- |
+| Beams | Y16, Y20, Y25 only, with at least 100 mm² more than required | R10, never closer than 175 mm |
+| Columns | Y16, Y20, Y25 only | R10, never closer than 175 mm |
+| Slabs | Y10, Y12 at 200, 175, 150 or 125 mm | |
+| Stairs | Y12, Y16, Y20 at 200, 175 or 150 mm; waist 150, then 175, then 200 mm | |
+| Pad footings | Y10, Y12 at 200, 175, 150 or 125 mm each way; square, from 1000 mm in 50 mm steps; 300 mm deep, then 350, 400, 450, 500 only if needed | R10 links on the starters |
+
+When a member needs more than these give (closer links, heavier bars), it is made bigger instead. When no standard section works at all, Oracle **asks you** on the Design step instead of deciding. For a beam whose shear would need links closer than 175 mm even at 350 × 900, the choices are:
+- allow R10 at 150 mm for that beam (it tells you the section the beam would then be);
+- change the GA;
+- leave it failing for now.
+
+Your answer is kept with the project.
 
 ## Where things are saved
 
 - `projects/<drawing name>.studio.json`: your GA, saved automatically after every change. Open the same drawing again to carry on.
 - `projects/exports/`: the DXF files you exported.
+- `projects/details/<drawing name>/`: the detail drawings (DXF), their bar bending schedules (CSV), the sheet previews and the ZIP.
+- `projects/staad/<drawing name>/`: the STAAD.Pro model and its results.
 - `input_dwgs/uploads/`: drawings you dropped onto the page.
 - `.env`: your API key. Never share this file, and delete it before giving the Oracle folder to someone else. They should use their own key.
 

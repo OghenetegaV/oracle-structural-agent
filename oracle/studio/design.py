@@ -1,0 +1,368 @@
+"""Oracle Studio — Analysis and Design Run
+
+Purpose:
+    One "analyse and design" run for a Studio project: build the STAAD model from the GA, run STAAD.Pro,
+    read the forces back, and design every beam and column to BS 8110 from them. Beams: the moment
+    along each Oracle beam member (a span between supports, made of several STAAD members) is rebuilt
+    from STAAD's forces at the ends and at nine points along every member, giving the hogging moment
+    at each support, the sagging moment in the span and the largest shear. Columns: axial load and the
+    two end moments of each storey's column. Keeps the support reactions (dead, imposed, ultimate) for
+    the foundation design that follows.
+
+Role in Oracle:
+    Oracle Studio's design phase. The result (with every calculation line) is saved beside the project and
+    is what the detail drawings are made from.
+
+Dependencies:
+    oracle.studio.staad, bs8110, project.
+
+Consumers:
+    oracle.studio.server, tests.
+
+Status:
+    Oracle Studio (design phase 1: beams and columns).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+from .bs8110 import LINK_EXCEPTION_SPACING, LINK_MIN_SPACING, beam_sizes, bars_text, design_beam, design_column
+from .staad import DesignBasis, ModelError, StaadError, build_model, parse_anl, run_engine, write_std
+
+FORMAT = "oracle-studio-design/1"
+
+
+def work_dir(project) -> Path:
+    from .project import PROJECT_DIR
+    d = PROJECT_DIR / "staad" / project.sheet.source.stem
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def results_path(project) -> Path:
+    from .project import PROJECT_DIR
+    return PROJECT_DIR / (project.sheet.source.stem + ".design.json")
+
+
+def load_results(project) -> Optional[dict]:
+    p = results_path(project)
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            return None
+    return None
+
+
+def prepare(project, basis: DesignBasis) -> tuple:
+    """(model, .std path) without running anything: for 'download the model' and 'open in STAAD'."""
+    model = build_model(project, basis)
+    std = work_dir(project) / (project.sheet.source.stem.replace(" ", "_") + ".std")
+    std.write_text(write_std(model, basis, project.sheet.source.stem), encoding="ascii", errors="replace")
+    return model, std
+
+
+def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_text: Optional[str] = None) -> dict:
+    """Analyse in STAAD and design. `anl_text` lets tests supply a report instead of running STAAD."""
+    say = progress or (lambda *a: None)
+    say("Building the STAAD model", "")
+    model, std = prepare(project, basis)
+    if anl_text is None:
+        say("STAAD.Pro is analysing the frame", f"{len(model['members'])} members, {len(model['nodes'])} joints")
+        anl_text = run_engine(std, progress=lambda s: say("STAAD.Pro is analysing the frame", f"{s} s"))
+    say("Reading STAAD's results", "member forces and support reactions")
+    results = parse_anl(anl_text)
+    if results["errors"]:
+        raise StaadError("STAAD reported errors: " + " | ".join(results["errors"][:3]))
+    say("Designing to BS 8110", "")
+    out = design_all(project, basis, model, results)
+    out["std"] = str(std)
+    results_path(project).write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return out
+
+
+ALL_BAYS = 100                  # the ULS combination with every bay loaded; 101... are the pattern arrangements
+
+
+def combinations(results: dict) -> list:
+    """The ULS combinations in a report: 100 (all bays) and the patterns 101..., or 3 in a report written before
+    pattern loading."""
+    loads = sorted({load for _, load in results["ends"]})
+    uls = [c for c in loads if c >= ALL_BAYS]
+    return uls or [3]
+
+
+def _moment_profile(member: dict, results: dict, reverse: bool, load: int = ALL_BAYS) -> list:
+    """Sagging-positive moment (kNm) and |shear| (kN) at 0, 0.1 ... 0.9, 1 along a STAAD beam member, in the
+    Oracle direction. STAAD's MOM-Z at the start and along the member is hogging-positive; at the end,
+    sagging-positive."""
+    mid = member["id"]
+    ends = results["ends"].get((mid, load), [])
+    secs = results["sections"].get((mid, load), {})
+    if len(ends) < 2:
+        return []
+    (j1, f1), (j2, f2) = ends[0], ends[1]
+    pts = [(0.0, -f1[5], abs(f1[1]))]
+    for frac in sorted(secs):
+        v = secs[frac]
+        pts.append((frac, -v[4], abs(v[1])))
+    pts.append((1.0, f2[5], abs(f2[1])))
+    if reverse:
+        pts = [(1.0 - f, m, v) for f, m, v in reversed(pts)]
+    return pts
+
+
+def design_all(project, basis: DesignBasis, model: dict, results: dict) -> dict:
+    mat = basis.materials()
+    res = project.analysis()
+    by_oracle: dict = {}
+    for m in model["members"]:
+        by_oracle.setdefault((m["level"], m["kind"], m["oracle"]), []).append(m)
+    levels_out = []
+    counts = {"beams": 0, "columns": 0, "failed": 0}
+    combos = combinations(results)
+    decisions = getattr(project, "decisions", None) or {}
+    for k, (lv, r) in enumerate(zip(project.levels, res)):
+        beams_out, cols_out = [], []
+        for b in r["beams"]:
+            segs = by_oracle.get((k, "beam", b["id"]), [])
+            profiles = {}
+            for c in combos:                                # every ULS arrangement, for the envelope
+                profile, offset = [], 0.0
+                for seg in segs:
+                    pts = _moment_profile(seg, results, False, c)
+                    length = _length(model, seg)
+                    profile += [(offset + f * length, mm, v) for f, mm, v in pts]
+                    offset += length
+                if profile:
+                    profiles[c] = profile
+            if not profiles:
+                continue
+            profile = profiles.get(ALL_BAYS) or profiles[min(profiles)]
+            m_start = max(max(0.0, -pr[0][1]) for pr in profiles.values())
+            m_end = max(max(0.0, -pr[-1][1]) for pr in profiles.values())
+            m_span = max(max(0.0, max(q[1] for q in pr)) for pr in profiles.values())
+            v_max = max(max(q[2] for q in pr) for pr in profiles.values())
+            governs = {what: max(profiles, key=lambda c: fn(profiles[c])) for what, fn in (
+                ("m_start", lambda pr: -pr[0][1]), ("m_span", lambda pr: max(q[1] for q in pr)),
+                ("m_end", lambda pr: -pr[-1][1]))}
+            envelope = [[round(x, 3), round(max(pr[n][1] for pr in profiles.values()), 1),
+                         round(min(pr[n][1] for pr in profiles.values()), 1)]
+                        for n, (x, _, _) in enumerate(profile) if all(len(pr) == len(profile) for pr in profiles.values())]
+            allowed = b["key"] in decisions.get("links_150", [])
+            link_min = LINK_EXCEPTION_SPACING if allowed else LINK_MIN_SPACING
+            d = design_beam(b["span"], b["section"][0], b["section"][1], m_start, m_span, m_end, v_max, mat, b["continuous"],
+                            link_min=link_min)
+            question = None
+            if not d.ok and not d.suggest:
+                question = _beam_question(b, d, (m_start, m_span, m_end, v_max), mat, allowed,
+                                          b["key"] in decisions.get("dismissed", []))
+            beams_out.append({
+                "id": b["id"], "key": b["key"], "from": b["from"], "to": b["to"], "span": b["span"], "section": b["section"],
+                "forces": {"m_start": round(m_start, 1), "m_span": round(m_span, 1), "m_end": round(m_end, 1), "v": round(v_max, 1)},
+                "diagram": [[round(x, 3), round(mm, 1)] for x, mm, _ in profile], "envelope": envelope,
+                "governs": governs if len(profiles) > 1 else None,
+                "top_start": _bars(d.top_start), "bottom": _bars(d.bottom), "top_end": _bars(d.top_end),
+                "links": {"dia": d.links[0], "spacing": d.links[1], "legs": d.links[2]} if d.links else None,
+                "as_req": d.as_req, "d": round(d.d), "ok": d.ok, "ratio": d.ratio, "problems": d.problems, "calc": d.calc,
+                "suggest": list(d.suggest) if d.suggest else None, "staad_members": [s["id"] for s in segs],
+                "question": question, "links_allowed": LINK_EXCEPTION_SPACING if allowed else None})
+            counts["beams"] += 1
+            counts["failed"] += 0 if d.ok else 1
+        for c in r["columns"]:
+            segs = by_oracle.get((k, "column", c["id"]), [])
+            if not segs:
+                continue
+            seg = segs[0]
+            N = Mz = My = None
+            for cmb in combos:                              # the largest axial load and moments of any arrangement
+                ends = results["ends"].get((seg["id"], cmb), [])
+                if len(ends) < 2:
+                    continue
+                (_, f1), (_, f2) = ends[0], ends[1]
+                N = max(N or 0.0, f1[0], -f2[0])
+                Mz = max(Mz or 0.0, abs(f1[5]), abs(f2[5]))
+                My = max(My or 0.0, abs(f1[4]), abs(f2[4]))
+            if N is None:
+                continue
+            length = _length(model, seg) * 1000
+            beam_depth = max((bb["section"][1] for bb in r["beams"] if c["ref"] in (bb["from"], bb["to"])), default=450)
+            lo = max(length - beam_depth, 1000.0)
+            # section = (along x, along y). STAAD's MOM-Z bends the column across its x dimension (local y is
+            # global X for a vertical member), so x is the depth for Mz and y the depth for My
+            sx, sy = c["section"][0], c["section"][1]
+            # braced; top monolithic with the beams (end condition 2), foot pinned on the footing in the ground
+            # storey (condition 3), BS 8110 Table 3.19
+            beta = 0.95 if k == 0 else 0.85
+            d = design_column(N, Mz, My, sy, sx, lo, mat, beta_eff=beta)
+            if d.suggest:
+                short, long_ = d.suggest
+                axis = c.get("long_axis") or ("x" if (sx > sy or (sx == sy and Mz >= My)) else "y")
+                d.suggest = (long_, short) if axis == "x" else (short, long_)
+            cols_out.append({
+                "id": c["id"], "key": c["key"], "ref": c["ref"], "section": c["section"], "offset": c.get("offset") or [0, 0],
+                "forces": {"N": round(N, 1), "Mx": round(Mz, 1), "My": round(My, 1)}, "length": round(length),
+                "bars": _bars(d.bars), "links": {"dia": d.links[0], "spacing": d.links[1]} if d.links else None,
+                "as_req": d.as_req, "slender": d.slender, "ok": d.ok, "ratio": d.ratio, "problems": d.problems, "calc": d.calc,
+                "suggest": list(d.suggest) if d.suggest else None, "staad_member": seg["id"]})
+            counts["columns"] += 1
+            counts["failed"] += 0 if d.ok else 1
+        plates = slab_moments(model, results, k)
+        slabs_out = [{"id": sl["id"], "use": sl.get("use"), "plate": plates.get(sl["id"])} for sl in r["slabs"]]
+        levels_out.append({"plan_id": lv.ga.plan_id, "name": f"{lv.ga.name} framing", "elevation": model["elevations"][k],
+                           "beams": beams_out, "columns": cols_out, "slabs": slabs_out})
+    reactions = []
+    node_ref = {n: key for key, n in model["node_keys"].items()}
+    g = project.grid
+    for n in model["supports"]:
+        _, i, j = node_ref[n].split("|")
+        uls = results["reactions"].get(ALL_BAYS if ALL_BAYS in results["reactions"] else 3, {}).get(n)
+        gk = results["reactions"].get(1, {}).get(n)
+        qk = _add(results["reactions"].get(2, {}).get(n), results["reactions"].get(3, {}).get(n)) \
+            if ALL_BAYS in results["reactions"] else results["reactions"].get(2, {}).get(n)
+        reactions.append({"joint": n, "ref": g.ref(int(i), int(j)), "uls": _r(uls), "dead": _r(gk), "imposed": _r(qk)})
+    counts["questions"] = sum(1 for lv in levels_out for x in lv["beams"] if x.get("question"))
+    return {"format": FORMAT, "ran": datetime.now(timezone.utc).isoformat(timespec="seconds"), "basis": basis.to_dict(),
+            "levels": levels_out, "reactions": reactions, "counts": counts, "notes": model["notes"][:20],
+            "model": {"joints": len(model["nodes"]), "members": len(model["members"]), "supports": len(model["supports"]),
+                      "plates": len(model.get("plates") or []), "patterns": [p_["name"] for p_ in model.get("patterns") or []]},
+            "totals": {"dead": round(sum((x["dead"] or {}).get("fy", 0) for x in reactions)),
+                       "imposed": round(sum((x["imposed"] or {}).get("fy", 0) for x in reactions)),
+                       "uls": round(sum((x["uls"] or {}).get("fy", 0) for x in reactions))}}
+
+
+def _beam_question(b: dict, d, forces, mat, allowed: bool, dismissed: bool) -> Optional[dict]:
+    """A beam no standard section can carry is the engineer's call, not Oracle's: the question to ask, with what
+    each answer would mean. None when the engineer has already said to leave it."""
+    if dismissed:
+        return None
+    m_start, m_span, m_end, v_max = forces
+    options = []
+    links = any("links closer than" in p for p in d.problems)
+    if links and not allowed:
+        for bb, hh in beam_sizes(225, 300):
+            t = design_beam(b["span"], bb, hh, m_start, m_span, m_end, v_max, mat, b["continuous"], suggest=False,
+                            link_min=LINK_EXCEPTION_SPACING)
+            if t.ok:
+                options.append({"id": "allow150", "section": [bb, hh],
+                                "label": f"Allow R10 links at {LINK_EXCEPTION_SPACING} mm for this beam; it would then be {bb} × {hh}"})
+                break
+    options += [{"id": "ga", "label": "I'll change the GA (a column to shorten the span, or a beam to share the load)"},
+                {"id": "leave", "label": "Leave it failing for now"}]
+    why = d.problems[0] if d.problems else "It does not pass."
+    return {"kind": "links" if links else "section", "options": options,
+            "text": f"{b['id']} ({b['from']}–{b['to']}, {b['span'] / 1000:.2f} m) fails even at {b['section'][0]} × "
+                    f"{b['section'][1]}, and no larger standard section works. {why}"}
+
+
+def _add(a, b):
+    if not a or not b:
+        return a or b
+    return [x + y for x, y in zip(a, b)]
+
+
+def slab_moments(model: dict, results: dict, level: int) -> dict:
+    """Each slab panel's plate moments from STAAD, over every ULS arrangement, as Wood-Armer design moments
+    (kNm/m): the largest sagging for bars along x and along y, and the largest hogging along each of its
+    edges (x-bars at the W and E edges, y-bars at S and N), taken from the plates next to that edge."""
+    elements = results.get("elements") or {}
+    if not elements:
+        return {}
+    combos = sorted({load for _, load in elements if load >= ALL_BAYS}) or sorted({load for _, load in elements})
+    panels: dict = {}
+    for pl in model.get("plates", []):
+        if pl["level"] == level:
+            panels.setdefault(pl["panel"], []).append(pl)
+    out = {}
+    for pid, pls in panels.items():
+        xs = [pl["centre"][0] for pl in pls]
+        ys = [pl["centre"][1] for pl in pls]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        sag = {"x": 0.0, "y": 0.0}
+        hog = {"W": 0.0, "E": 0.0, "S": 0.0, "N": 0.0}
+        for pl in pls:
+            cx, cy = pl["centre"]
+            for c in combos:
+                v = elements.get((pl["id"], c))
+                if v is None:
+                    continue
+                mx, my, mxy = v
+                sag["x"] = max(sag["x"], mx + abs(mxy))
+                sag["y"] = max(sag["y"], my + abs(mxy))
+                top_x, top_y = max(0.0, -(mx - abs(mxy))), max(0.0, -(my - abs(mxy)))
+                if abs(cx - x0) < 1:
+                    hog["W"] = max(hog["W"], top_x)
+                if abs(cx - x1) < 1:
+                    hog["E"] = max(hog["E"], top_x)
+                if abs(cy - y0) < 1:
+                    hog["S"] = max(hog["S"], top_y)
+                if abs(cy - y1) < 1:
+                    hog["N"] = max(hog["N"], top_y)
+        out[pid] = {"sag": {k: round(v, 2) for k, v in sag.items()}, "hog": {k: round(v, 2) for k, v in hog.items()},
+                    "plates": len(pls)}
+    return out
+
+
+def _length(model: dict, m: dict) -> float:
+    a, b = model["nodes"][m["n1"] - 1], model["nodes"][m["n2"] - 1]
+    return sum((p - q) ** 2 for p, q in zip(a, b)) ** 0.5
+
+
+def _bars(pick) -> Optional[dict]:
+    if not pick or not pick[0]:
+        return None
+    return {"n": pick[0], "dia": pick[1], "area": round(pick[2]), "text": bars_text(pick[0], pick[1])}
+
+
+def _r(v) -> Optional[dict]:
+    if not v:
+        return None
+    return {"fx": round(v[0], 1), "fy": round(v[1], 1), "fz": round(v[2], 1), "mx": round(v[3], 1), "my": round(v[4], 1),
+            "mz": round(v[5], 1)}
+
+
+def apply_suggestions(project, results: dict) -> int:
+    """Put every failed member's suggested section into the GA as an engineer size, ready to re-run."""
+    n = 0
+    for lvr in results.get("levels", []):
+        try:
+            lv = project.level(lvr["plan_id"])
+        except KeyError:
+            continue
+        for item in lvr["beams"] + lvr["columns"]:
+            if not item["ok"] and item.get("suggest"):
+                lv.ga.set_size(item["key"], item["suggest"], "design")
+                n += 1
+    return n
+
+
+def update_ga(project, results: dict, basis) -> list:
+    """Put the sizes the design needs into the GA (sized by "design"): the next standard section for every
+    member that fails, and the thickness every slab panel needs. Sizes only ever grow here. Returns what
+    changed, as readable lines."""
+    from .detailing.slab import design_slabs
+    changed = []
+    for lvr in results.get("levels", []):
+        try:
+            lv = project.level(lvr["plan_id"])
+        except KeyError:
+            continue
+        for item in lvr["beams"] + lvr["columns"]:
+            if not item["ok"] and item.get("suggest") and list(item["suggest"]) != list(item["section"]):
+                lv.ga.set_size(item["key"], item["suggest"], "design")
+                changed.append(f"{item['id']}: {'×'.join(map(str, item['section']))} → {'×'.join(map(str, item['suggest']))}")
+    analysis = project.analysis()
+    for k, panels in design_slabs(project, results, basis, analysis):
+        ga = project.levels[k].ga
+        for p in panels:
+            if p.h > p.h_ga:
+                ga.set_size(f"slab:{p.id}", [p.h, p.h], "design")
+                changed.append(f"slab {p.id}: {p.h_ga} → {p.h} mm")
+    return changed
+
+
+__all__ = ["run", "update_ga", "prepare", "load_results", "apply_suggestions", "ModelError", "StaadError", "DesignBasis"]

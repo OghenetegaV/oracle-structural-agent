@@ -146,15 +146,18 @@ class TranslationHappensAtTheIngestionBoundary(unittest.TestCase):
         self.assertEqual(offenders, {})
 
     def test_only_the_ingestion_boundary_and_the_ga_writer_import_the_cad_library(self):
-        """Drawings are read only in oracle.ingestion (the reader, and the linework loader beside it); the one
-        place that writes a DXF is Studio's GA export. Nothing that interprets or decides touches ezdxf."""
+        """Drawings are read only in oracle.ingestion (the reader, and the linework loader beside it); DXFs are
+        written only by Studio's GA export and its detail drawings (oracle/studio/detailing, which also renders
+        their previews). Nothing that interprets or decides touches ezdxf."""
         importers = []
         for path in (REPO_ROOT / "oracle").rglob("*.py"):
             for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) else []
                 if any(x.split(".")[0] == "ezdxf" for x in names):
                     importers.append(path.relative_to(REPO_ROOT).as_posix())
-        self.assertEqual(sorted(set(importers)),
+        writers = {x for x in importers if x.startswith("oracle/studio/detailing/")}
+        self.assertTrue(writers, "the detail drawings write DXF")
+        self.assertEqual(sorted(set(importers) - writers),
                          ["oracle/ingestion/dxf_reader.py", "oracle/ingestion/render.py", "oracle/studio/export.py"])
 
     def test_the_declared_unit_is_translated_by_the_reader_not_by_the_interpreter(self):

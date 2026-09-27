@@ -23,7 +23,11 @@ Status:
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import os
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -35,7 +39,8 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import ai
+from . import ai, design as design_mod, loads as loads_mod
+from .detailing import run as details_mod
 from .export import export_dxf
 from .project import PROJECT_DIR, Project
 
@@ -43,6 +48,21 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB = Path(__file__).resolve().parent / "web"
 INPUT_DIR = ROOT / "input_dwgs"
 UPLOAD_DIR = INPUT_DIR / "uploads"
+
+
+def code_build() -> str:
+    """A fingerprint of Studio's code on disk, so a server started before an update can tell it is out of date."""
+    h = hashlib.sha1()
+    here = Path(__file__).resolve().parent
+    for f in sorted(list(here.rglob("*.py")) + [here.parent / "ingestion" / "render.py"]):
+        try:
+            h.update(f.read_bytes())
+        except OSError:
+            pass
+    return h.hexdigest()[:12]
+
+
+BUILD = code_build()
 
 
 class State:
@@ -55,6 +75,27 @@ class State:
         if self.project is None:
             raise HTTPException(409, "No drawing is open.")
         return self.project
+
+
+def check_size(key: str, b: int, h: int) -> None:
+    """The engineer's sizes follow the office's standard sections (oracle.studio.bs8110)."""
+    from .bs8110 import BEAM_DEPTH_LAST, BEAM_DEPTHS, BEAM_WIDTHS, is_column
+    if key.startswith("beam:"):
+        if b not in BEAM_WIDTHS:
+            raise ValueError(f"Beam widths are {', '.join(map(str, BEAM_WIDTHS))} mm.")
+        if h not in BEAM_DEPTHS + (BEAM_DEPTH_LAST,):
+            raise ValueError(f"Beam depths are {', '.join(map(str, BEAM_DEPTHS))} mm, or {BEAM_DEPTH_LAST} where nothing "
+                             "shallower will do.")
+    elif key.startswith("col:"):
+        if min(b, h) < 225 or b % 25 or h % 25:
+            raise ValueError("Column sides are at least 225 mm, in steps of 25 mm.")
+        if min(b, h) == 225 and max(b, h) > 450:
+            raise ValueError("225 mm wide columns go up to 225 × 450; beyond that, widen the column (250, 300, …).")
+        if not is_column(b, h):
+            raise ValueError(f"{b} × {h} is longer than four times its width: that is a wall, not a column "
+                             "(BS 8110 cl 1.2.4.1).")
+    elif not (100 <= b <= 2000 and 100 <= h <= 3000):
+        raise ValueError("Sizes must be between 100 and 3000 mm.")
 
 
 def create_app(state: Optional[State] = None) -> FastAPI:
@@ -76,7 +117,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
             try:
                 job["result"] = work(progress)
                 job["state"] = "done"
-            except (ai.AIUnavailable, ai.AIError, ValueError) as exc:
+            except (ai.AIUnavailable, ai.AIError, ValueError, design_mod.ModelError, design_mod.StaadError,
+                    details_mod.DetailError) as exc:
                 job["state"], job["error"] = "error", str(exc)
             except Exception as exc:                        # noqa: BLE001 - reported to the page, logged here
                 traceback.print_exc()
@@ -111,7 +153,33 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         drawings.sort(key=lambda d: (not d["has_project"], -d["modified"]))
         p = state.project
         return {"ai": ai.available(), "model": ai.MODEL, "drawings": drawings,
-                "open": p.summary_dict() if p is not None else None}
+                "open": p.summary_dict() if p is not None else None, "build": BUILD, "current": code_build()}
+
+    def _exit_soon() -> None:
+        threading.Timer(0.4, lambda: os._exit(0)).start()
+
+    @app.post("/api/shutdown")
+    def shutdown():
+        """Stop this server (the launcher uses it to replace an out-of-date Studio). Local only: the server
+        listens on 127.0.0.1."""
+        p = state.project
+        if p is not None:
+            p.save()
+        _exit_soon()
+        return {"stopping": True}
+
+    @app.post("/api/restart")
+    def restart():
+        """Start a fresh Studio in a new window on the same port, then stop this one."""
+        p = state.project
+        if p is not None:
+            p.save()
+        port = getattr(app.state, "port", None) or 8765
+        flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
+        subprocess.Popen([sys.executable, "-m", "oracle.studio", "--no-browser", "--port", str(port)], cwd=str(ROOT),
+                         creationflags=flags)
+        _exit_soon()
+        return {"restarting": True, "port": port}
 
     @app.post("/api/key")
     def set_key(body: dict = Body(...)):
@@ -168,6 +236,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         p.save()
         return snapshot()
 
+    changed_snapshot = changed
+
     @app.get("/api/project")
     def project():
         return snapshot()
@@ -212,6 +282,51 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                                                    round((v.box[2] - box[0]) / step, 1), round((v.box[3] - box[1]) / step, 1)]}
                  for v in s.views]
         return {"w": round((box[2] - box[0]) / step), "h": round((box[3] - box[1]) / step), "lines": lines, "views": views}
+
+    @app.post("/api/roof/frame")
+    def roof_frame(body: dict = Body(default={})):
+        """Frame the roof by the rules, with the flow zones given (the engineer's corrections) or the ones on record."""
+        from .roof import FLOWS, frame_roof, roof_level
+        p = state.require()
+        with state.lock:
+            if roof_level(p) is None:
+                raise HTTPException(400, "This project has no roof framing level.")
+            zones = body.get("zones", (p.roof or {}).get("zones", []))
+            for z in zones:
+                if z.get("flow") not in FLOWS + ("both",) or p.grid.parse(z.get("from", "")) is None \
+                        or p.grid.parse(z.get("to", "")) is None:
+                    raise HTTPException(400, f"Zone {z.get('from')}–{z.get('to')} needs two grid intersections and a flow of "
+                                             "left-right, up-down or both.")
+            if not zones:
+                raise HTTPException(400, "Give the roof at least one zone of water flow first.")
+            p.checkpoint()
+            p.roof = {**(p.roof or {}), "zones": zones, "source": "engineer" if "zones" in body else (p.roof or {}).get("source", "ai")}
+            report = frame_roof(p, zones)
+            text = ai.roof_summary(p, report)
+            p.chat.append({"role": "note", "text": text})
+            return {"report": report, "text": text, **changed()}
+
+    @app.post("/api/roof/read")
+    def roof_read():
+        p = state.require()
+
+        def work(progress):
+            progress("Preparing the roof plan for Claude")
+            with state.lock:
+                out = ai.read_roof(p, progress=ai_progress(progress))
+            return {**out, **changed()}
+        return start_job("roof", work)
+
+    @app.post("/api/existing-ga")
+    def existing_ga(body: dict = Body(...)):
+        """The engineer's answer to "this drawing is already a GA": use it, or create a new GA."""
+        p = state.require()
+        with state.lock:
+            if body.get("use"):
+                report = p.use_existing_ga()
+                return {"report": report, **changed()}
+            p.create_new_ga()
+            return changed()
 
     # --- the GA --------------------------------------------------------------------------------------------
 
@@ -282,11 +397,10 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                     key = body["key"]
                     if body.get("section"):
                         b, h = (int(v) for v in body["section"])
-                        if not (100 <= b <= 2000 and 100 <= h <= 3000):
-                            raise ValueError("Sizes must be between 100 and 3000 mm.")
-                        ga.sizes[key] = [b, h]
+                        check_size(key, b, h)
+                        ga.set_size(key, [b, h], "engineer")
                     else:
-                        ga.sizes.pop(key, None)
+                        ga.set_size(key, None, "engineer")
                 elif op == "delete":
                     key = body["key"]
                     if key.startswith("col:"):
@@ -297,6 +411,17 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                     elif key.startswith("slab:"):
                         for bay in body.get("bays", []):
                             ga.slabs.pop(g.bay_name(*bay), None)
+                elif op == "slab_use":
+                    use = body.get("use")
+                    if use is not None and use not in loads_mod.USES:
+                        raise ValueError(f"Unknown use {use!r}.")
+                    for bay in body.get("bays", []):
+                        name = g.bay_name(*bay)
+                        if name in ga.slabs:
+                            if use:
+                                ga.slabs[name]["use"] = use
+                            else:
+                                ga.slabs[name].pop("use", None)
                 elif op == "copy_below":
                     k = p.levels.index(lv)
                     if k == 0:
@@ -313,6 +438,36 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                 raise HTTPException(400, str(exc).strip("'\""))
             return changed()
 
+    @app.post("/api/grid")
+    def grid_edit(body: dict = Body(...)):
+        """Add a grid line ({"op": "add", "orient": "V"|"H", "pos": mm} or {"from": "3", "offset": mm}, optional
+        "label"), or remove one Studio added ({"op": "remove", "label": "3a"})."""
+        p = state.require()
+        with state.lock:
+            p.checkpoint()
+            try:
+                if body.get("op") == "remove":
+                    p.remove_grid(str(body.get("label", "")))
+                else:
+                    orient = body.get("orient")
+                    if body.get("from") is not None:
+                        ref = next((a for a in p.grid.v + p.grid.h if a.label == str(body["from"])), None)
+                        if ref is None:
+                            raise ValueError(f"There is no grid line {body['from']}.")
+                        orient, pos = ref.orient, ref.pos + float(body.get("offset", 0))
+                    else:
+                        pos = float(body["pos"])
+                    label = p.add_grid(orient, round(pos / 5) * 5, body.get("label"))
+            except (ValueError, KeyError, TypeError) as exc:
+                p.undo()
+                p.redo_stack.clear()
+                raise HTTPException(400, str(exc).strip("'\""))
+            p.save()
+            out = changed()
+            if body.get("op") != "remove":
+                out["added"] = label
+            return out
+
     @app.post("/api/undo")
     def undo():
         with state.lock:
@@ -326,6 +481,188 @@ def create_app(state: Optional[State] = None) -> FastAPI:
             if not state.require().redo():
                 raise HTTPException(400, "Nothing to redo.")
             return changed()
+
+    # --- analysis and design (STAAD.Pro + BS 8110) ------------------------------------------------------------
+
+    def basis_of(p):
+        return design_mod.DesignBasis.from_dict(p.basis)
+
+    @app.get("/api/design")
+    def design_state():
+        from .staad import find_engine, find_gui
+        p = state.require()
+        return {"basis": basis_of(p).to_dict(), "results": design_mod.load_results(p),
+                "staad": {"engine": find_engine(), "gui": find_gui()}}
+
+    @app.put("/api/design/basis")
+    def design_basis(body: dict = Body(...)):
+        p = state.require()
+        with state.lock:
+            merged = {**basis_of(p).to_dict(), **{k: v for k, v in body.items() if k in design_mod.DesignBasis.__dataclass_fields__}}
+            try:
+                b = design_mod.DesignBasis.from_dict(merged)
+                for k, v in b.to_dict().items():
+                    if k != "storey_heights" and (not isinstance(v, (int, float)) or v < 0):
+                        raise ValueError(f"{k} must be a positive number.")
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(400, str(exc))
+            p.basis = b.to_dict()
+            p.save()
+            return {"basis": p.basis}
+
+    @app.post("/api/design/run")
+    def design_run(body: dict = Body(default={})):
+        """Analyse and design, then put the sizes the design needs into the GA and run again, until nothing
+        changes (at most six rounds)."""
+        p = state.require()
+
+        def work(progress):
+            with state.lock:
+                rounds, out, changes = 0, None, []
+                for rounds in range(1, 7):
+                    tag = f" (round {rounds})" if rounds > 1 else ""
+                    out = design_mod.run(p, basis_of(p), progress=lambda st, d="": progress(st + tag, d))
+                    progress("Updating the GA" + tag, "the sizes the design needs")
+                    p.checkpoint()
+                    changed = design_mod.update_ga(p, out, basis_of(p))
+                    if not changed:
+                        p.history.pop()                     # nothing to undo
+                        break
+                    changes += changed
+                    p.save()
+                out["rounds"] = rounds
+                out["ga_changes"] = changes
+                return {"design": out, **changed_snapshot()}
+        return start_job("design", work)
+
+    @app.post("/api/design/decide")
+    def design_decide(body: dict = Body(...)):
+        """The engineer's answer to one of the design's questions: {"key": "beam:A/1-A/3", "choice": "allow150" |
+        "ga" | "leave" | "reset", "section": [b, h] with allow150}. Kept with the project for the next run."""
+        p = state.require()
+        key, choice = str(body.get("key", "")), body.get("choice")
+        if not key.startswith("beam:"):
+            raise HTTPException(400, "Decisions are about beams.")
+        with state.lock:
+            dec = p.decisions
+            for name in ("links_150", "dismissed"):
+                dec[name] = [k for k in dec.get(name, []) if k != key]
+            if choice == "allow150":
+                dec["links_150"].append(key)
+                sec = body.get("section")
+                if sec:
+                    lv = next((l for l in p.levels if key in {b["key"] for b in p.analysis()[p.levels.index(l)]["beams"]}), None)
+                    if lv is not None:
+                        p.checkpoint()
+                        lv.ga.set_size(key, [int(sec[0]), int(sec[1])], "design")
+            elif choice == "leave":
+                dec["dismissed"].append(key)
+            elif choice not in ("ga", "reset"):
+                raise HTTPException(400, f"Unknown choice {choice!r}.")
+            return {"decisions": dec, **changed()}
+
+    @app.post("/api/design/apply")
+    def design_apply():
+        p = state.require()
+        results = design_mod.load_results(p)
+        if not results:
+            raise HTTPException(400, "Run the analysis first.")
+        with state.lock:
+            p.checkpoint()
+            n = design_mod.apply_suggestions(p, results)
+            return {"resized": n, **changed()}
+
+    @app.get("/api/design/std")
+    def design_std():
+        p = state.require()
+        try:
+            _model, std = design_mod.prepare(p, basis_of(p))
+        except design_mod.ModelError as exc:
+            raise HTTPException(400, str(exc))
+        return FileResponse(std, filename=std.name, media_type="text/plain")
+
+    @app.post("/api/design/open")
+    def design_open():
+        from .staad import open_in_staad
+        p = state.require()
+        try:
+            _model, std = design_mod.prepare(p, basis_of(p))
+        except design_mod.ModelError as exc:
+            raise HTTPException(400, str(exc))
+        if not open_in_staad(std):
+            raise HTTPException(400, "STAAD.Pro's program was not found on this computer.")
+        return {"opened": str(std)}
+
+    # --- detail drawings -------------------------------------------------------------------------------------
+
+    @app.get("/api/details")
+    def details_state():
+        p = state.require()
+        results = design_mod.load_results(p)
+        return {"manifest": details_mod.load_manifest(p), "stale": details_mod.stale(p, results),
+                "design_ran": (results or {}).get("ran"), "stages": details_mod.STAGES}
+
+    INFO_FIELDS = ("title", "location", "drawn_by", "drawn_date", "checked_by", "checked_date", "approved_by", "approved_date")
+
+    @app.get("/api/project/info")
+    def project_info():
+        p = state.require()
+        return {"info": {k: p.info.get(k, "") for k in INFO_FIELDS}, "default_title": p.sheet.source.stem}
+
+    @app.put("/api/project/info")
+    def set_project_info(body: dict = Body(...)):
+        """The title block of every detail drawing. Logos and the project code are left for the engineer."""
+        p = state.require()
+        with state.lock:
+            for k in INFO_FIELDS:
+                if k in body:
+                    v = str(body[k] or "").strip()
+                    if len(v) > 120:
+                        raise HTTPException(400, f"{k.replace('_', ' ').capitalize()} is too long (120 characters at most).")
+                    p.info[k] = v
+            p.save()
+            return {"info": {k: p.info.get(k, "") for k in INFO_FIELDS}}
+
+    @app.post("/api/details/run")
+    def details_run():
+        p = state.require()
+        results = design_mod.load_results(p)
+        why = details_mod.stale(p, results)
+        if why:
+            raise HTTPException(400, why)
+
+        def work(progress):
+            with state.lock:
+                return {"manifest": details_mod.run(p, results, basis_of(p), progress=progress)}
+        return start_job("details", work)
+
+    @app.get("/api/details/sheet/{key}/{sheet}")
+    def details_sheet(key: str, sheet: int):
+        p = state.require()
+        try:
+            png = details_mod.preview(p, key, sheet)
+        except details_mod.DetailError as exc:
+            raise HTTPException(404, str(exc))
+        return FileResponse(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/details/file/{name}")
+    def details_file(name: str):
+        p = state.require()
+        manifest = details_mod.load_manifest(p) or {"drawings": []}
+        allowed = {d[k] for d in manifest["drawings"] for k in ("dxf", "csv")}
+        if name not in allowed:
+            raise HTTPException(404, "No such file.")
+        path = details_mod.details_dir(p) / name
+        media = "application/dxf" if name.endswith(".dxf") else "text/csv"
+        return FileResponse(path, filename=name, media_type=media)
+
+    @app.get("/api/details/zip")
+    def details_zip():
+        p = state.require()
+        z = details_mod.zip_path(p)
+        if not z.exists():
+            raise HTTPException(404, "Make the detail drawings first.")
+        return FileResponse(z, filename=z.name, media_type="application/zip")
 
     # --- export --------------------------------------------------------------------------------------------
 
@@ -361,7 +698,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                             "x".join(map(str, b["section"])), b["sized"], b["source"], b["reason"]])
             for s in r["slabs"]:
                 w.writerow([r["title"], s["id"], f"Slab ({s['type']})", f"{s['lx']} x {s['ly']} mm", "",
-                            f"{s['thickness']} thick", "rule", s["source"], s["reason"]])
+                            f"{s['thickness']} thick", "initial" if s["thickness"] == 150 else "set", s["source"], s["reason"]])
         name = f"{p.sheet.source.stem} - GA schedule.csv"
         return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

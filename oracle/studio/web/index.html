@@ -17,7 +17,9 @@
     <button data-step="home"><i>1</i>Drawing</button>
     <button data-step="plans"><i>2</i>Plans</button>
     <button data-step="ga"><i>3</i>General arrangement</button>
-    <button data-step="export"><i>4</i>Export</button>
+    <button data-step="design"><i>4</i>Design</button>
+    <button data-step="details"><i>5</i>Details</button>
+    <button data-step="export"><i>6</i>Export</button>
   </nav>
   <div class="top-right">
     <span class="file" id="fileName"></span>
@@ -29,6 +31,11 @@
   </div>
 </header>
 
+<div class="stale" id="staleBanner" hidden>
+  <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 8v5m0 3.5v.5"/><circle cx="12" cy="12" r="9"/></svg>
+  <span id="staleText">Oracle Studio has been updated since this window was started, so some steps will not work until it restarts.</span>
+  <button class="btn small" id="restartBtn">Restart Studio</button>
+</div>
 <main id="app">
   <!-- 1. Drawing -->
   <section class="screen" id="screen-home">
@@ -77,6 +84,7 @@
       <aside class="rail">
         <h3>Levels</h3>
         <div id="levelList" class="level-list"></div>
+        <div id="roofPanel"></div>
         <h3>Show</h3>
         <div id="layerToggles" class="toggles"></div>
         <div class="rail-foot">
@@ -91,6 +99,7 @@
           <button data-tool="column" title="Add or remove a column at a grid intersection (C)"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" class="fill"/></svg><span>Column</span></button>
           <button data-tool="beam" title="Click a grid segment, or drag from one intersection to another along a grid line (B)"><svg viewBox="0 0 24 24"><path d="M3 12h18" stroke-width="4"/></svg><span>Beam</span></button>
           <button data-tool="slab" title="Click a bay, or drag across several (S)"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1" class="soft"/></svg><span>Slab</span></button>
+          <button data-tool="grid" title="Add a grid line of your own, or remove one you added (G)"><svg viewBox="0 0 24 24"><path d="M8 3v18M3 8h18" stroke-dasharray="3 2"/><circle cx="17" cy="17" r="3.5"/><path d="M17 15.5v3M15.5 17h3"/></svg><span>Grid</span></button>
           <button data-tool="erase" title="Click anything to remove it (E)"><svg viewBox="0 0 24 24"><path d="m7 21-4-4L14 6l6 6-8 9z"/><path d="M11 21h10"/></svg><span>Erase</span></button>
           <button data-tool="measure" title="Measure a distance (M)"><svg viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2m1-5 2 2m1-5 2 2"/></svg><span>Measure</span></button>
           <span class="sep"></span>
@@ -145,6 +154,19 @@
   </section>
 
   <!-- 4. Export -->
+  <section class="screen" id="screen-design">
+    <div class="design">
+      <aside class="basis"><div id="basisForm"></div><div class="muted small" id="basisSaved"></div></aside>
+      <div class="design-main"></div>
+      <aside class="calc-panel" id="calcPanel"></aside>
+    </div>
+  </section>
+
+  <!-- 5. Detail drawings -->
+  <section class="screen" id="screen-details">
+    <div class="drawings"></div>
+  </section>
+
   <section class="screen" id="screen-export">
     <div class="export">
       <h1>Export the GA</h1>
@@ -163,11 +185,11 @@
         </div>
         <div class="card export-card">
           <h3>Element schedule (CSV)</h3>
-          <p class="muted">Every column, beam and slab with its position, span or load, preliminary size, and who placed it. Opens in Excel.</p>
+          <p class="muted">Every column, beam and slab with its position, span or load, size, and who placed it. Opens in Excel.</p>
           <a class="btn" id="csvLink" href="/api/export/schedule.csv">Download schedule</a>
         </div>
       </div>
-      <p class="note">Sizes are preliminary, from BS 8110 span/depth rules of thumb and a 12 kN/m² per-floor column load. They are for scheming, not a design. The project is saved automatically in <code>projects/</code>.</p>
+      <p class="note">Sizes are the BS 8110 design's where the Design step has run, otherwise the standard initial sizes (columns 225×225, beams 225×450, roof beams 225×300, slabs 150). The project is saved automatically in <code>projects/</code>.</p>
     </div>
   </section>
 
@@ -177,7 +199,28 @@
       <div><strong id="busyStage">Working…</strong><div class="muted small" id="busyDetail"></div></div>
     </div>
   </div>
+  <div class="card grid-pop" id="gridPop" hidden></div>
   <div class="toasts" id="toasts"></div>
+  <div class="tour" id="gaChoice" hidden role="dialog" aria-modal="true" aria-labelledby="gaChoiceTitle">
+    <div class="card choice-card">
+      <div class="choice-head">
+        <div class="sparkle"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16M8 4v16M16 4v16" stroke="currentColor" stroke-width="2" fill="none"/></svg></div>
+        <div><h2 id="gaChoiceTitle">This drawing is already a General Arrangement</h2>
+        <p class="muted" id="gaChoiceFile"></p></div>
+      </div>
+      <ul class="choice-why" id="gaChoiceWhy"></ul>
+      <div class="choice-options">
+        <button class="choice-opt primary" id="gaUse">
+          <b>Use this GA</b>
+          <span>Oracle reads its grid, columns, beams and slabs, and you go straight to checking it, analysing it in STAAD.Pro and designing it. Members start at the standard initial sizes.</span>
+        </button>
+        <button class="choice-opt" id="gaNew">
+          <b>Create a new GA</b>
+          <span>Treat the drawing as architecture: choose the plans, then let Claude lay out a new GA (or draw one yourself).</span>
+        </button>
+      </div>
+    </div>
+  </div>
   <div class="tour" id="tour" hidden role="dialog" aria-modal="true" aria-labelledby="tourTitle">
     <div class="tour-card">
       <button class="icon-btn tour-x" id="tourClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -197,6 +240,8 @@
   </div>
 </main>
 <script src="/web/app.js"></script>
+<script src="/web/design.js"></script>
+<script src="/web/details.js"></script>
 <script src="/web/tour.js"></script>
 </body>
 </html>

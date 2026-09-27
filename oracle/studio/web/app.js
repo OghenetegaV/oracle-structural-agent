@@ -9,7 +9,7 @@ const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const S = {
   status: null, snap: null, step: "home", level: 0, tool: "select", sel: null,
   drawings: {}, sheet: null, view: { s: 1, tx: 0, ty: 0 }, fitted: {},
-  layers: { arch: true, rooms: true, grid: true, dims: true, slabs: true, beams: true, cols: true, labels: true, ghost: true, issues: true },
+  layers: { arch: true, rooms: true, grid: true, dims: true, flow: true, slabs: true, beams: true, cols: true, labels: true, ghost: true, issues: true, loads: false },
   job: null, tab: "assistant", dismissEmpty: false, drag: null, hover: null,
 };
 
@@ -81,11 +81,11 @@ function setSnap(snap) {
 
 function updateSteps() {
   const has = !!S.snap, lv = has && S.snap.levels.length > 0, ga = has && S.snap.has_ga;
-  const order = ["home", "plans", "ga", "export"];
+  const order = ["home", "plans", "ga", "design", "details", "export"];
   $$("#steps button").forEach((b) => {
     const st = b.dataset.step;
     b.classList.toggle("active", st === S.step);
-    b.disabled = (st === "plans" && !has) || (st === "ga" && !lv) || (st === "export" && !ga);
+    b.disabled = (st === "plans" && !has) || (st === "ga" && !lv) || ((st === "export" || st === "design" || st === "details") && !ga);
     b.classList.toggle("done", order.indexOf(st) < order.indexOf(S.step) && !b.disabled);
   });
 }
@@ -98,6 +98,8 @@ function setStep(step) {
   if (step === "home") renderHome();
   if (step === "plans") renderPlans();
   if (step === "ga") renderGA(true);
+  if (step === "design") renderDesign();
+  if (step === "details") renderDrawings();
   if (step === "export") renderExport();
 }
 
@@ -105,9 +107,42 @@ function setStep(step) {
 
 async function refreshStatus() {
   S.status = await api("GET", "/api/status");
+  checkStale();
   const dot = $("#aiDot");
   dot.className = "ai-dot " + (S.status.ai ? "on" : "off");
   dot.title = S.status.ai ? `Claude is connected (${S.status.model})` : "No Anthropic API key: add ANTHROPIC_API_KEY to the .env file to use Claude";
+}
+
+/* A Studio started before its code was updated serves the new page with the old server: say so, and offer
+   a restart (an old enough server cannot restart itself; then the user closes its window and relaunches). */
+function checkStale() {
+  const st = S.status || {};
+  const stale = !st.build || (st.current && st.build !== st.current);
+  $("#staleBanner").hidden = !stale;
+  if (stale && !st.build) {
+    $("#staleText").textContent = "This Oracle Studio was started before its latest update, so newer steps (such as Design) will not work. Close the black Oracle Studio window and double-click Launch Oracle.bat.";
+  }
+}
+
+async function restartStudio() {
+  const btn = $("#restartBtn");
+  btn.disabled = true;
+  try { await api("POST", "/api/restart"); }
+  catch (e) {
+    btn.disabled = false;
+    toast("This Studio is too old to restart itself. Close the black Oracle Studio window and double-click Launch Oracle.bat.", true);
+    return;
+  }
+  showBusy("Restarting Oracle Studio…", "A new Studio window opens; this page reloads when it is ready.");
+  for (let k = 0; k < 60; k++) {
+    await sleep(1000);
+    try {
+      const st = await (await fetch("/api/status", { cache: "no-store" })).json();
+      if (st.build && st.build === st.current) { location.reload(); return; }
+    } catch { /* still restarting */ }
+  }
+  hideBusy();
+  toast("Studio did not come back. Double-click Launch Oracle.bat.", true);
 }
 
 function renderHome() {
@@ -146,6 +181,33 @@ async function afterOpen() {
   setSnap(await api("GET", "/api/project"));
   await refreshStatus();
   setStep(S.snap.has_ga ? "ga" : "plans");
+  if (S.snap.ga_detected) askExistingGA();
+}
+
+/* The drawing looks like a GA already: use it, or create a new one from it as architecture? */
+function askExistingGA() {
+  const det = S.snap.ga_detected;
+  $("#gaChoiceFile").textContent = S.snap.file;
+  $("#gaChoiceWhy").innerHTML = det.reasons.map((r) => `<li>${esc(r.charAt(0).toUpperCase() + r.slice(1))}.</li>`).join("");
+  $("#gaChoice").hidden = false;
+  const answer = async (use) => {
+    $("#gaUse").disabled = $("#gaNew").disabled = true;
+    try {
+      const out = await api("POST", "/api/existing-ga", { use });
+      $("#gaChoice").hidden = true;
+      S.drawings = {}; S.fitted = {}; S.level = 0; S.sel = null; S.sheet = null;
+      setSnap(out);
+      setStep(use ? "ga" : "plans");
+      if (use) {
+        const r = out.report;
+        toast(`Read ${r.levels.length} framing levels from the GA: ${r.levels.reduce((a, l) => a + l.columns, 0)} columns in all. Check them, then go to Design.`);
+      }
+    } catch (e) { toast(e.message, true); }
+    finally { $("#gaUse").disabled = $("#gaNew").disabled = false; }
+  };
+  $("#gaUse").onclick = () => answer(true);
+  $("#gaNew").onclick = () => answer(false);
+  $("#gaUse").focus();
 }
 
 /* ------------------------------------------------------------------ plans */
@@ -282,17 +344,85 @@ function renderRail() {
       c.columns ? `<span class="count ok">no issues</span>` : "";
     return `<button class="level ${k === S.level ? "active" : ""}" data-k="${k}">
       <div class="t">${esc(l.name)} framing</div>
-      <div class="s">Columns through the ${esc(l.over.toLowerCase())}</div>
+      <div class="s">${S.snap.mode === "ga" ? `Read from the ${esc(l.over.toLowerCase())}` : `Columns through the ${esc(l.over.toLowerCase())}`}</div>
       <div class="n"><span><b>${c.columns || 0}</b> col</span><span><b>${c.beams || 0}</b> beams</span><span><b>${c.slabs || 0}</b> slabs</span>${badge}</div>
     </button>`;
   }).join("");
   $$("#levelList .level").forEach((b) => b.onclick = () => { S.level = +b.dataset.k; S.sel = null; renderGA(false); });
 
-  const names = { arch: ["Architecture", "#2b2f36"], rooms: ["Room names", "#a3a9b3"], grid: ["Grid", "var(--grid)"], dims: ["Grid dimensions", "#5b6472"], slabs: ["Slabs", "var(--slab)"],
+  const names = { arch: ["Architecture", "#2b2f36"], rooms: ["Room names", "#a3a9b3"], grid: ["Grid", "var(--grid)"], dims: ["Grid dimensions", "#5b6472"], flow: ["Roof water flow", "#7c3aed"], slabs: ["Slabs", "var(--slab)"], loads: ["Imposed loads by use", "#e0a100"],
     beams: ["Beams", "var(--beam)"], cols: ["Columns", "var(--col)"], ghost: ["Columns below", "#8b93a1"], labels: ["Labels", "#6b7280"], issues: ["Check markers", "#e08a00"] };
   $("#layerToggles").innerHTML = Object.entries(names).map(([k, [n, c]]) =>
     `<label><input type="checkbox" data-layer="${k}" ${S.layers[k] ? "checked" : ""}><span class="sw" style="background:${c}"></span>${n}</label>`).join("");
   $$("#layerToggles input").forEach((c) => c.onchange = () => { S.layers[c.dataset.layer] = c.checked; showArch(); drawGA(); drawGrid(); applyView(); });
+  renderRoofPanel();
+}
+
+/* ------------------------------------------------------------------ the roof */
+
+const FLOW_NAMES = { "left-right": "Left–right", "up-down": "Up–down", both: "Both ways (hipped)" };
+const isRoofLevel = () => S.snap && S.snap.roof_level && lvl() && lvl().plan_id === S.snap.roof_level;
+
+function renderRoofPanel() {
+  const el = $("#roofPanel");
+  if (!isRoofLevel()) { el.innerHTML = ""; return; }
+  if (!S.roofZones || S.roofZonesFor !== S.snap.file) {
+    S.roofZones = ((S.snap.roof || {}).zones || []).map((z) => ({ ...z }));
+    S.roofZonesFor = S.snap.file;
+  }
+  const zones = S.roofZones;
+  el.innerHTML = `<div class="roof-panel"><h3>Roof: water flow</h3>
+    <p>The roof sits on the walls perpendicular to the water flow. Studio puts beams round the perimeter, and a beam (with columns) wherever those walls are more than 6 m apart.</p>
+    ${zones.length ? zones.map((z, k) => `<div class="zone"><span>${esc(z.from)}–${esc(z.to)}</span>
+      <select data-k="${k}">${Object.entries(FLOW_NAMES).map(([v, n]) => `<option value="${v}" ${z.flow === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+      <button class="x" data-del="${k}" title="Remove this zone">×</button>${z.why ? `<span class="why">${esc(z.why)}</span>` : ""}</div>`).join("")
+      : `<p class="muted">No flow read yet.</p>`}
+    <div class="zone-add"><input id="zFrom" placeholder="A/1"><input id="zTo" placeholder="Q/2">
+      <select id="zFlow">${Object.entries(FLOW_NAMES).map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select>
+      <button class="btn small" id="zAdd">Add zone</button></div>
+    <div class="roof-btns"><button class="btn primary small" id="roofFrame" ${zones.length ? "" : "disabled"}>Frame the roof by the rules</button>
+      <button class="btn small" id="roofRead" ${S.status && S.status.ai ? "" : "disabled"}>Ask Claude to read the roof plan</button></div></div>`;
+  $$("#roofPanel select[data-k]").forEach((s) => s.onchange = () => { zones[+s.dataset.k].flow = s.value; drawScreen(); });
+  $$("#roofPanel [data-del]").forEach((b) => b.onclick = () => { zones.splice(+b.dataset.del, 1); renderRoofPanel(); drawScreen(); });
+  $("#zAdd").onclick = () => {
+    const from = $("#zFrom").value.trim(), to = $("#zTo").value.trim();
+    if (!nodeOf(from) || !nodeOf(to)) { toast("Give two grid intersections, like A/1 and Q/2.", true); return; }
+    zones.push({ from, to, flow: $("#zFlow").value, why: "Set by the engineer." });
+    renderRoofPanel(); drawScreen();
+  };
+  $("#roofFrame").onclick = async () => {
+    try {
+      const out = await api("POST", "/api/roof/frame", { zones });
+      S.roofZones = null; setSnap(out); S.drawings = {}; renderGA(false); setTab("assistant");
+      toast("Roof framed by the rules. See the summary in the Assistant.");
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#roofRead").onclick = async () => {
+    try {
+      showBusy("Claude is reading the roof plan…", "");
+      const out = await runJob(api("POST", "/api/roof/read"), { overlay: true });
+      S.roofZones = null; setSnap(out); S.drawings = {}; renderGA(false); setTab("assistant");
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+/* the flow zones on the roof level: a dashed outline and arrows showing which way the water runs */
+function drawFlow() {
+  if (!isRoofLevel() || !S.layers.flow) return "";
+  const zones = S.roofZones || ((S.snap.roof || {}).zones || []);
+  let h = "";
+  for (const z of zones) {
+    const a = nodeOf(z.from), b = nodeOf(z.to);
+    if (!a || !b) continue;
+    const [x0, y0] = toScreen(Math.min(a[0], b[0]), Math.max(a[1], b[1])), [x1, y1] = toScreen(Math.max(a[0], b[0]), Math.min(a[1], b[1]));
+    h += `<rect class="flow-zone" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/>`;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, L = Math.max(14, Math.min(40, Math.min(x1 - x0, y1 - y0) / 3));
+    const lr = `<path class="flow-arrow" d="M${cx - L} ${cy}H${cx + L}M${cx - L + 7} ${cy - 5}L${cx - L} ${cy}L${cx - L + 7} ${cy + 5}M${cx + L - 7} ${cy - 5}L${cx + L} ${cy}L${cx + L - 7} ${cy + 5}"/>`;
+    const ud = `<path class="flow-arrow" d="M${cx} ${cy - L}V${cy + L}M${cx - 5} ${cy - L + 7}L${cx} ${cy - L}L${cx + 5} ${cy - L + 7}M${cx - 5} ${cy + L - 7}L${cx} ${cy + L}L${cx + 5} ${cy + L - 7}"/>`;
+    h += z.flow === "left-right" ? lr : z.flow === "up-down" ? ud : lr + ud;
+    h += `<text class="flow-label" x="${cx}" y="${cy + L + 14}" text-anchor="middle">water ${z.flow === "both" ? "both ways" : z.flow}</text>`;
+  }
+  return h;
 }
 
 function buildArch() {
@@ -396,7 +526,7 @@ function drawGA() {
       let edges = "";
       for (const [i, j] of s.bays) {
         const x0 = g.v[i].pos, x1 = g.v[i + 1].pos, y0 = g.h[j].pos, y1 = g.h[j + 1].pos;
-        sh += `<rect class="slab-bay" data-kind="slab" data-id="${s.id}" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/>`;
+        sh += `<rect class="slab-bay${L.loads ? ` use-${s.use || "default"}` : ""}" data-kind="slab" data-id="${s.id}" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/>`;
         if (!own.has(`${i},${j - 1}`)) edges += `M${x0} ${y0}L${x1} ${y0}`;
         if (!own.has(`${i},${j + 1}`)) edges += `M${x0} ${y1}L${x1} ${y1}`;
         if (!own.has(`${i - 1},${j}`)) edges += `M${x0} ${y0}L${x0} ${y1}`;
@@ -431,7 +561,7 @@ function drawGA() {
   if (L.cols) {
     for (const c of r.columns) {
       const cls = issueFor("col", c.id) || "";
-      ch += `<rect class="col ${cls}" data-kind="col" data-id="${c.id}" data-key="${esc(c.key)}" data-x="${c.x}" data-y="${c.y}" data-w="${c.section[0]}" data-h="${c.section[1]}"/>`;
+      ch += `<rect class="col ${cls}" data-kind="col" data-id="${c.id}" data-key="${esc(c.key)}" data-x="${c.x + (c.offset ? c.offset[0] : 0)}" data-y="${c.y + (c.offset ? c.offset[1] : 0)}" data-w="${c.section[0]}" data-h="${c.section[1]}"/>`;
     }
   }
   $("#lCols").innerHTML = ch;
@@ -493,7 +623,8 @@ function drawScreen() {
     if (S.layers.slabs) for (const sl of r.slabs) {
       const [x, y] = toScreen(sl.at[0], sl.at[1]);
       const big = Math.min(sl.lx, sl.ly) * s;
-      if (big > 44 && inView(x, y)) h += `<text class="lbl s" x="${x}" y="${y - 2}" text-anchor="middle">${sl.id}</text><text class="lbl s2" x="${x}" y="${y + 11}" text-anchor="middle">${sl.thickness} ${sl.type === "two-way" ? "2-way" : "1-way"}</text>`;
+      const load = S.layers.loads ? ` · ${sl.qk != null ? sl.qk : sl.use === "roof" ? "roof" : "basis"} kN/m²` : "";
+      if (big > 44 && inView(x, y)) h += `<text class="lbl s" x="${x}" y="${y - 2}" text-anchor="middle">${sl.id}</text><text class="lbl s2" x="${x}" y="${y + 11}" text-anchor="middle">${S.layers.loads ? esc((sl.use_label || "").split(/[ ,]/)[0]) + load : `${sl.thickness} ${sl.type === "two-way" ? "2-way" : "1-way"}`}</text>`;
     }
     if (S.layers.beams) for (const b of r.beams) {
       const len = b.span * s;
@@ -527,6 +658,7 @@ function drawScreen() {
     }
     if (S.layers.dims) h += gridDims(g, yT + R + 20, yT + R + 40, xL + R + 20, xL + R + 40);
   }
+  h += drawFlow();
   if (r && S.layers.issues) {
     r.issues.forEach((it, k) => {
       if (!it.at || it.severity === "info") return;
@@ -699,6 +831,7 @@ function setTool(t) {
     slab: "Click a bay to add or remove slab, or drag across several bays to fill them.",
     erase: "Click a column, beam or slab to remove it.",
     measure: "Click two points to measure. Snaps to grid intersections, columns and wall corners. Shift keeps it straight; Esc clears.",
+    grid: "Click where the new grid line should go, then choose vertical or horizontal and set its distance from a grid line.",
   };
   const hint = $("#toolHint");
   hint.textContent = hints[t] || "";
@@ -706,6 +839,7 @@ function setTool(t) {
   S.hintTimer = setTimeout(() => { hint.textContent = ""; }, 6000);
   $("#lPreview").innerHTML = "";
   if (t !== "measure") S.measure = null;
+  if (t !== "grid") closeGridPop();
   drawMeasure();
 }
 
@@ -765,6 +899,14 @@ function bindCanvas() {
       if (S.measure.hover.what && !S.measure.a) showTip(px, py, S.measure.hover.what);
       return;
     }
+    if (S.tool === "grid") {
+      const [wx, wy] = gridSnap(toWorld(px, py));
+      const f = gridFrame();
+      pv.innerHTML = `<path class="hover-grid" d="M${wx} ${f.y0 - f.m * 0.72}L${wx} ${f.y1 + f.m * 0.72}M${f.x0 - f.m * 0.72} ${wy}L${f.x1 + f.m * 0.72} ${wy}"/>`;
+      const v = nearestAxis(g.v, wx), h = nearestAxis(g.h, wy);
+      showTip(px, py, `${v.label} ${fmtOff(wx - v.pos)} · ${h.label} ${fmtOff(wy - h.pos)}`);
+      return;
+    }
     if (S.tool === "column") {
       const n = nearestNode(px, py);
       pv.innerHTML = n ? `<circle class="hover-node" cx="${g.v[n.i].pos}" cy="${g.h[n.j].pos}" r="${9 / S.view.s}"/>` : "";
@@ -822,6 +964,7 @@ function bindCanvas() {
       return;
     }
     if (d.pan) { if (!d.moved && S.tool === "select") { S.sel = null; drawSelection(); renderSide(); } return; }
+    if (S.tool === "grid") { if (!d.moved) openGridPop(gridSnap(toWorld(px, py)), e.clientX, e.clientY); return; }
     if (S.tool === "column") { const n = nearestNode(px, py); if (n) edit({ op: "column", ref: ref(n.i, n.j) }); return; }
     if (S.tool === "beam") {
       if (d.moved && d.start) {
@@ -975,7 +1118,8 @@ function renderSchedule() {
   const r = res(), el = $("#schedule");
   if (!r) { el.innerHTML = ""; return; }
   const src = (x) => x.source === "engineer" ? `<span class="eng" title="Placed by you">you</span>` : x.source === "ai" ? "Claude" : "";
-  const sized = (x) => x.sized === "engineer" ? `<span class="eng" title="Size set by you">${x.section.join("×")}</span>` : x.section.join("×");
+  const sized = (x) => x.sized === "initial" ? x.section.join("×")
+    : `<span class="eng" title="${x.sized === "design" ? "Enlarged by the design" : "Set by you"}">${x.section.join("×")}</span>`;
   const sel = (kind, id) => S.sel && S.sel.kind === kind && S.sel.id === id ? "sel" : "";
   el.innerHTML = `
     <div class="sched-h"><h4>Columns</h4><span class="muted small">${r.columns.length}</span></div>
@@ -987,7 +1131,7 @@ function renderSchedule() {
     <div class="sched-h"><h4>Slab panels</h4><span class="muted small">${r.slabs.length}</span></div>
     <table class="sched"><thead><tr><th>Mark</th><th>Spans</th><th>Type</th><th>Thick</th></tr></thead><tbody>
     ${r.slabs.map((s) => `<tr class="${sel("slab", s.id)}" data-kind="slab" data-id="${s.id}"><td><b>${s.id}</b></td><td>${(s.lx / 1000).toFixed(1)} × ${(s.ly / 1000).toFixed(1)} m</td><td>${s.type}</td><td>${s.thickness}</td></tr>`).join("")}</tbody></table>
-    <p class="muted small">Sizes are preliminary: BS 8110 span/depth rules of thumb and a 12 kN/m² per-floor column load. Click a size in Details to change it.</p>`;
+    <p class="muted small">Every member starts at the standard initial size (columns 225×225, beams 225×450, roof beams 225×300, slabs 150). The Design step confirms or enlarges them; blue sizes were changed by the design or by you. Click an element and use Details to change a size.</p>`;
   $$("tbody tr", el).forEach((tr) => tr.onclick = () => select({ kind: tr.dataset.kind, id: tr.dataset.id, key: tr.dataset.key, level: S.level }, true));
 }
 
@@ -1001,40 +1145,119 @@ function renderDetails() {
   const r = res();
   const related = r.issues.filter((i) => i.element === o.id);
   const by = o.source === "engineer" ? "You" : o.source === "ai" ? "Claude" : "";
+  const opts = (vals, cur, label = (v) => v) => [...new Set([...vals, cur])].sort((a, b) => a - b)
+    .map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${label(v)}</option>`).join("");
+  const colLong = (b) => { const out = []; for (let h = b; h <= 4 * b; h += b === 225 ? 75 : 50) out.push(h); return b === 225 ? [225, 300, 350, 450] : out; };      // 225 wide stops at 450, then the column widens
   const sizeEdit = (key, sec, sized, one) => `
-    <div class="size-edit">${one ? "" : `<input type="number" id="szB" value="${sec[0]}" min="100" max="2000" step="25"> ×`}
-      <input type="number" id="szH" value="${sec[1]}" min="100" max="3000" step="25"> mm
+    <div class="size-edit">${one ? `<input type="number" id="szH" value="${sec[1]}" min="100" max="400" step="25"> mm`
+      : key.startsWith("beam:") ? `<select id="szB" title="Width: widen only when no depth up to 750 works">${opts([225, 250, 300, 350], sec[0])}</select><span class="x">×</span>
+        <select id="szH" title="Depth">${opts([300, 450, 600, 750, 900], sec[1], (v) => v === 900 ? "900 (last resort)" : v)}</select> mm`
+      : `<select id="szW" title="Width (the short side)">${opts([225, 250, 300, 350, 400, 450, 500, 550, 600], Math.min(...sec))}</select><span class="x">×</span>
+        <select id="szL" title="Length (the long side), at most four times the width">${opts(colLong(Math.min(...sec)), Math.max(...sec))}</select>
+        <select id="szAx" title="Which way the long side lies"><option value="x" ${sec[0] >= sec[1] ? "selected" : ""}>along x</option><option value="y" ${sec[0] < sec[1] ? "selected" : ""}>along y</option></select>`}
       <button class="btn small" id="szSave">Set</button>
-      ${sized === "engineer" ? `<button class="btn link small" id="szReset">Use rule size</button>` : ""}</div>
-    <div class="small muted" style="margin-top:4px">${sized === "engineer" ? "Size set by you." : "Size from the preliminary rule."}</div>`;
+      ${sized !== "initial" ? `<button class="btn link small" id="szReset">Back to the initial size</button>` : ""}</div>
+    <div class="small muted" style="margin-top:4px">${sized === "engineer" ? "Size set by you." : sized === "design" ? "Enlarged by the BS 8110 design."
+      : "Standard initial size. The Design step confirms it or enlarges it."}</div>`;
   let body = "";
   if (S.sel.kind === "col") {
     body = `<div class="kind">Column</div><h2>${o.id}</h2>
-      <dl><dt>Grid</dt><dd>${esc(o.ref)}</dd><dt>Axial load</dt><dd>${o.load_kn} kN (factored, preliminary)</dd>
+      <dl><dt>Grid</dt><dd>${esc(o.ref)}</dd><dt>Axial load</dt><dd>${o.load_kn} kN (estimate; the Design step uses STAAD's)</dd>
       <dt>Below</dt><dd>${S.level === 0 ? "Foundation" : o.stacked ? "Continues the column below" : '<b style="color:var(--warn)">No column below: needs a transfer</b>'}</dd>
-      <dt>Placed by</dt><dd>${by}</dd><dt>Size</dt><dd>${sizeEdit(o.key, o.section, o.sized)}</dd></dl>`;
+      <dt>Placed by</dt><dd>${by}</dd><dt>Size</dt><dd>${sizeEdit(o.key, o.section, o.sized)}</dd>
+      <dt>Position</dt><dd>${o.offset && (o.offset[0] || o.offset[1]) ? `Off the grid by ${[o.offset[0] ? `${Math.abs(o.offset[0])} mm ${o.offset[0] > 0 ? "right" : "left"}` : "", o.offset[1] ? `${Math.abs(o.offset[1])} mm ${o.offset[1] > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" and ")}, so its faces line up with the walls (an eccentric column; STAAD models the offset)` : "Centred on the grid"}</dd></dl>`;
   } else if (S.sel.kind === "beam") {
     body = `<div class="kind">Beam</div><h2>${o.id}</h2>
       <dl><dt>Runs</dt><dd>${esc(o.from)} to ${esc(o.to)}</dd><dt>Span</dt><dd>${(o.span / 1000).toFixed(2)} m, ${o.continuous ? "continuous" : "single span"}</dd>
+      <dt>Ends</dt><dd>${esc(o.from)} ${o.cont_a ? "continuous" : "pinned"}, ${esc(o.to)} ${o.cont_b ? "continuous" : "pinned"}</dd>
       <dt>Placed by</dt><dd>${by}</dd><dt>Size</dt><dd>${sizeEdit(o.key, o.section, o.sized)}</dd></dl>`;
   } else {
     body = `<div class="kind">Slab panel</div><h2>${o.id}</h2>
       <dl><dt>Spans</dt><dd>${(o.lx / 1000).toFixed(2)} × ${(o.ly / 1000).toFixed(2)} m</dd><dt>Spanning</dt><dd>${o.type}</dd>
+      <dt>Use</dt><dd><select id="useSel">${[`<option value="">From the plan: ${o.use_from === "plan" || o.use_from === "nearby" ? esc(o.use_label) : o.use_from === "roof" ? "roof" : "not labelled"}</option>`]
+        .concat((S.snap.uses || []).filter((u) => u.key !== "default").map((u) => `<option value="${u.key}" ${o.use_from === "engineer" && o.use === u.key ? "selected" : ""}>${esc(u.label)}${u.qk != null ? ` (${u.qk} kN/m²)` : ""}</option>`)).join("")}</select>
+        <div class="small muted" style="margin-top:4px">Imposed load ${o.qk != null ? `<b>${o.qk} kN/m²</b>` : o.use === "roof" ? "the roof's (design basis)" : "the design basis default"} (BS 6399-1 Table 1)${o.use_from === "plan" && o.rooms && o.rooms.length ? ` · from “${esc(o.rooms.map((r) => r[1]).join("”, “"))}” in the panel` : ""}${o.use_from === "nearby" && o.rooms && o.rooms.length ? ` · from the nearest room name in sight, “${esc(o.rooms.map((r) => r[1]).join("”, “"))}”: check it` : ""}${o.use_from === "engineer" ? " · set by you" : ""}</div></dd>
       <dt>Bays</dt><dd>${o.bays.length}</dd><dt>Free edges</dt><dd>${o.free_edges.length ? esc(o.free_edges.join(", ")) : "none, beams all round"}</dd>
-      <dt>Placed by</dt><dd>${by}</dd><dt>Thickness</dt><dd>${sizeEdit(`slab:${o.id}`, [0, o.thickness], "rule", true)}</dd></dl>`;
+      <dt>Placed by</dt><dd>${by}</dd><dt>Thickness</dt><dd>${sizeEdit(`slab:${o.id}`, [0, o.thickness], o.thickness === 150 ? "initial" : "engineer", true)}</dd></dl>`;
   }
   const why = o.reason ? `<div class="why"><b>${o.source === "ai" ? "Claude’s reason" : "Note"}:</b> ${esc(o.reason)}</div>` : "";
   const iss = related.map((i) => `<div class="issue ${i.severity}"><span class="ic">!</span><div class="m">${esc(i.message)}</div></div>`).join("");
   el.innerHTML = `<div class="details">${body}${why}${iss}<div class="acts" style="margin-top:12px">
     <button class="btn small" id="zoomSel">Show on drawing</button><button class="btn small" id="delSel" style="color:var(--err)">Remove</button></div></div>`;
   const key = S.sel.kind === "slab" ? `slab:${o.id}` : o.key;
+  if ($("#szW")) $("#szW").onchange = () => {          // the lengths on offer follow the width
+    const b = +$("#szW").value, cur = +$("#szL").value;
+    $("#szL").innerHTML = opts(colLong(b).filter((h) => h >= b && h <= 4 * b), Math.min(Math.max(cur, b), 4 * b));
+  };
   $("#szSave").onclick = () => {
+    if ($("#szW")) {
+      const b = +$("#szW").value, l = +$("#szL").value;
+      edit({ op: "size", key, section: $("#szAx").value === "x" ? [l, b] : [b, l] });
+      return;
+    }
     const h = +$("#szH").value, b = $("#szB") ? +$("#szB").value : h;
     edit({ op: "size", key, section: [b, h] });
   };
   if ($("#szReset")) $("#szReset").onclick = () => edit({ op: "size", key, section: null });
+  if ($("#useSel")) $("#useSel").onchange = () => edit({ op: "slab_use", bays: o.bays, use: $("#useSel").value || null });
   $("#zoomSel").onclick = () => select(S.sel, true);
   $("#delSel").onclick = () => { const s = S.sel; S.sel = null; edit(s.kind === "slab" ? { op: "delete", key: `slab:${o.id}`, bays: o.bays } : { op: "delete", key: o.key }); };
+}
+
+/* ------------------------------------------------------------------ grid lines of your own */
+
+const fmtOff = (d) => `${d >= 0 ? "+" : "−"} ${Math.abs(Math.round(d)).toLocaleString("en-GB")}`;
+const nearestAxis = (axes, v) => axes.reduce((a, b) => (Math.abs(b.pos - v) < Math.abs(a.pos - v) ? b : a));
+function gridSnap([x, y]) { return [Math.round(x / 25) * 25, Math.round(y / 25) * 25]; }
+
+function closeGridPop() { const el = $("#gridPop"); if (el) el.hidden = true; $("#lPreview").innerHTML = ""; }
+
+function openGridPop([wx, wy], cx, cy) {
+  const g = grid(), el = $("#gridPop");
+  const v = nearestAxis(g.v, wx), h = nearestAxis(g.h, wy);
+  const added = (S.snap.extra_axes || []);
+  const axisOpts = (axes, cur) => axes.map((a) => `<option value="${esc(a.label)}" ${a === cur ? "selected" : ""}>${esc(a.label)}</option>`).join("");
+  el.innerHTML = `<h3>Add a grid line</h3>
+    <label class="gp-row"><input type="radio" name="gpO" value="V" checked><span>Vertical</span>
+      <span class="gp-off"><select id="gpVf">${axisOpts(g.v, v)}</select><input type="number" id="gpVo" step="25" value="${Math.round(wx - v.pos)}"> mm</span></label>
+    <label class="gp-row"><input type="radio" name="gpO" value="H"><span>Horizontal</span>
+      <span class="gp-off"><select id="gpHf">${axisOpts(g.h, h)}</select><input type="number" id="gpHo" step="25" value="${Math.round(wy - h.pos)}"> mm</span></label>
+    <div class="small muted">The distance is from the grid line you pick: + is right (vertical) or up (horizontal).</div>
+    <label class="gp-label"><span>Label (optional)</span><input id="gpL" maxlength="6" placeholder="e.g. ${esc(v.label)}a"></label>
+    <div class="row-btns" style="justify-content:flex-start"><button class="btn primary small" id="gpAdd">Add grid line</button><button class="btn small" id="gpCancel">Cancel</button></div>
+    ${added.length ? `<div class="gp-added"><b>Added in Studio:</b><br>${added.map((a) => `<span>${esc(a.label)} <button class="btn link small" data-rm="${esc(a.label)}">remove</button></span>`).join("")}</div>` : ""}`;
+  el.hidden = false;
+  const W = window.innerWidth, H = window.innerHeight;
+  el.style.left = Math.min(cx + 12, W - 350) + "px";
+  el.style.top = Math.min(cy + 12, H - el.offsetHeight - 12) + "px";
+  const f = gridFrame();
+  const preview = () => {
+    const o = el.querySelector("input[name=gpO]:checked").value;
+    const at = o === "V" ? g.v.find((a) => a.label === $("#gpVf").value).pos + +$("#gpVo").value
+      : g.h.find((a) => a.label === $("#gpHf").value).pos + +$("#gpHo").value;
+    $("#lPreview").innerHTML = o === "V" ? `<path class="hover-grid" d="M${at} ${f.y0 - f.m * 0.72}L${at} ${f.y1 + f.m * 0.72}"/>`
+      : `<path class="hover-grid" d="M${f.x0 - f.m * 0.72} ${at}L${f.x1 + f.m * 0.72} ${at}"/>`;
+  };
+  el.querySelectorAll("input, select").forEach((i) => { i.oninput = preview; i.onchange = preview; });
+  preview();
+  $("#gpCancel").onclick = closeGridPop;
+  $("#gpAdd").onclick = async () => {
+    const o = el.querySelector("input[name=gpO]:checked").value;
+    const body = o === "V" ? { op: "add", from: $("#gpVf").value, offset: +$("#gpVo").value } : { op: "add", from: $("#gpHf").value, offset: +$("#gpHo").value };
+    if ($("#gpL").value.trim()) body.label = $("#gpL").value.trim();
+    await gridEdit(body);
+  };
+  el.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => gridEdit({ op: "remove", label: b.dataset.rm }));
+}
+
+async function gridEdit(body) {
+  try {
+    const r = await api("POST", "/api/grid", body);
+    setSnap(r);
+    closeGridPop();
+    drawGrid(); drawGA(); drawScreen(); renderRail(); renderSide(); updateEmpty();
+    toast(body.op === "remove" ? `Removed grid line ${body.label}.` : `Added grid line ${r.added}. Beams and slabs it crosses are split at it.`);
+  } catch (e) { toast(e.message, true); }
 }
 
 /* ------------------------------------------------------------------ Claude */
@@ -1116,6 +1339,7 @@ function bind() {
   ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
   dz.addEventListener("drop", (e) => e.dataTransfer.files[0] && uploadFile(e.dataTransfer.files[0]));
   $("#toGaBtn").onclick = () => setStep("ga");
+  $("#restartBtn").onclick = restartStudio;
   $("#aiDot").onclick = () => { if (S.status && !S.status.ai) { setStep("home"); $("#keyInput").focus(); } };
   $("#connectCard").onsubmit = async (e) => {
     e.preventDefault();
@@ -1152,7 +1376,7 @@ function bind() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undoRedo(e.shiftKey ? "redo" : "undo"); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); undoRedo("redo"); return; }
     if (typing || S.step !== "ga" || e.ctrlKey || e.metaKey || e.altKey) return;
-    const tools = { v: "select", c: "column", b: "beam", s: "slab", e: "erase", m: "measure" };
+    const tools = { v: "select", c: "column", b: "beam", s: "slab", e: "erase", m: "measure", g: "grid" };
     if (tools[e.key.toLowerCase()]) setTool(tools[e.key.toLowerCase()]);
     if (e.key.toLowerCase() === "f") { fitView(); applyView(); }
     if (e.key === "Escape") {
@@ -1186,8 +1410,9 @@ window.addEventListener("hashchange", () => {
     if (S.status.open) {
       setSnap(await api("GET", "/api/project"));
       const want = location.hash.slice(1);
-      const ok = { home: true, plans: true, ga: S.snap.levels.length > 0, export: S.snap.has_ga };
+      const ok = { home: true, plans: true, ga: S.snap.levels.length > 0, design: S.snap.has_ga, details: S.snap.has_ga, export: S.snap.has_ga };
       setStep(ok[want] ? want : S.snap.has_ga ? "ga" : "plans");
+      if (S.snap.ga_detected) askExistingGA();
     }
     else setStep("home");
   } catch (e) { toast("Oracle Studio's server is not responding: " + e.message, true); setStep("home"); }

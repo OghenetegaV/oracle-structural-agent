@@ -38,6 +38,7 @@ from oracle.adapters.claude_client import get_api_key
 
 from .ga import LevelGA
 from .project import Project
+from .roof import frame_roof, roof_level
 
 MODEL = "claude-opus-5"
 PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "ga_engineer.md"
@@ -159,6 +160,18 @@ def _item(extra: dict) -> dict:
             "additionalProperties": False}
 
 
+def _roof_schema() -> dict:
+    ref = {"$ref": "#/$defs/ref"}
+    return {"type": "object", "properties": {
+        "zones": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"from": ref, "to": ref, "flow": {"type": "string", "enum": ["left-right", "up-down", "both"]},
+                           "why": {"type": "string"}},
+            "required": ["from", "to", "flow", "why"], "additionalProperties": False}},
+        "note": {"type": "string"}},
+        "required": ["zones", "note"], "additionalProperties": False}
+
+
 def _schema(project: Project) -> dict:
     """The full-layout answer (for a new GA)."""
     ref = {"$ref": "#/$defs/ref"}
@@ -167,6 +180,7 @@ def _schema(project: Project) -> dict:
         "$defs": {"ref": {"type": "string", "enum": project.grid.all_refs()}},
         "properties": {
             "summary": {"type": "string"},
+            **({"roof": _roof_schema()} if roof_level(project) is not None else {}),
             "levels": {"type": "array", "items": {
                 "type": "object",
                 "properties": {
@@ -179,7 +193,7 @@ def _schema(project: Project) -> dict:
                 "required": ["level", "columns", "beams", "slabs", "note"],
                 "additionalProperties": False}},
         },
-        "required": ["summary", "levels"],
+        "required": ["summary", "levels"] + (["roof"] if roof_level(project) is not None else []),
         "additionalProperties": False,
     }
 
@@ -259,10 +273,15 @@ def build_request(project: Project, instruction: Optional[str], revise: bool) ->
                         "question, set changed=false, give no edits and answer in `reply`."})
         return system, content, _edit_schema(project)
     extra = f"\n\nThe engineer adds: {instruction}" if instruction else ""
+    roof_text = ""
+    rl = roof_level(project)
+    if rl is not None:
+        roof_text = (f" The top framing level ({rl.ga.plan_id}, {rl.ga.name} framing) is the roof: return empty lists for it, "
+                     "and instead read the water flow from the roof plan into `roof` (see \"The roof\" in your instructions).")
     content.append({"type": "text", "text": "Lay out the GA for every framing level listed. Return every column, beam "
                     "and slab. In `summary`, describe the scheme in two or three sentences as you would to the engineer "
                     "(bay sizes, where the columns went and why, anything you were unsure about). Keep each `why` under "
-                    "twelve words." + extra})
+                    "twelve words." + roof_text + extra})
     return system, content, _schema(project)
 
 
@@ -310,6 +329,9 @@ def call(system: str, content: list, schema: dict, progress: Optional[Callable] 
     except anthropic.APIConnectionError as exc:
         raise AIError("Could not reach Claude. Check the internet connection.") from exc
     except anthropic.APIStatusError as exc:
+        if "credit balance" in str(exc.message).lower():
+            raise AIUnavailable("Your Anthropic account is out of credit, so Claude cannot be used. Top it up at "
+                                "console.anthropic.com (Plans & Billing), then try again.") from exc
         raise AIError(f"Claude returned an error ({exc.status_code}): {exc.message}") from exc
     if message.stop_reason == "refusal":
         raise AIError("Claude declined this request.")
@@ -398,12 +420,66 @@ def generate(project: Project, instruction: Optional[str] = None, progress: Opti
     answer = call(system, content, schema, progress, client, EFFORT["thorough" if thorough else "draft"])
     project.checkpoint()
     notes = apply_layout(project, answer)
-    project.summary = answer.get("summary", "")
+    roof_text = _apply_roof(project, answer.get("roof"))
+    project.summary = answer.get("summary", "") + (("\n\n" + roof_text) if roof_text else "")
     if instruction:
         project.chat.append({"role": "engineer", "text": f"Generate a GA. {instruction}"})
     project.chat.append({"role": "ai", "kind": "scheme",
                          "text": project.summary + (("\n\n" + "\n".join(notes)) if notes else "")})
     return {"summary": project.summary, "notes": notes}
+
+
+def _apply_roof(project: Project, roof: Optional[dict], source: str = "ai") -> str:
+    """Frame the roof by the office's rules from the water flow Claude read. Returns a plain summary."""
+    if not roof or roof_level(project) is None:
+        return ""
+    zones = [z for z in roof.get("zones", []) if z.get("from") and z.get("to")]
+    project.roof = {"zones": zones, "note": roof.get("note", ""), "source": source}
+    if not zones:
+        return "Roof: no water flow could be read from the roof plan, so the roof was not framed. Set the flow on the roof level."
+    report = frame_roof(project, zones)
+    return roof_summary(project, report)
+
+
+def roof_summary(project: Project, report: dict) -> str:
+    zones = (project.roof or {}).get("zones", [])
+    flows = {"left-right": "left-right", "up-down": "up-down", "both": "both ways (hipped)"}
+    lines = [f"Roof: {len(zones)} zone{'s' if len(zones) != 1 else ''} of water flow"
+             + (f" ({project.roof.get('note')})" if project.roof.get("note") else "") + ": "
+             + "; ".join(f"{z['from']}–{z['to']} flows {flows.get(z['flow'], z['flow'])}" for z in zones) + "."]
+    lines.append(f"Framed by the rules: {report.get('perimeter_beams', 0)} perimeter beam segments, "
+                 f"{report.get('extended_columns', 0)} perimeter columns carried up from the floor below.")
+    for it in report.get("intermediate", []):
+        new = f" on a new grid line {it['new_line']}" if it.get("new_line") else f" on grid {it['line']}"
+        lines.append(f"Walls perpendicular to the flow in {it['zone']} are {it['span'] / 1000:.1f} m apart (over 6 m): "
+                     f"an intermediate beam{new}, carried by {len(it['columns'])} column(s).")
+    lines += report.get("notes", [])
+    return "\n".join(lines)
+
+
+def read_roof(project: Project, progress: Optional[Callable] = None, client=None) -> dict:
+    """Ask Claude only to read the roof's water flow (from the roof plan and the top storey), then frame the roof."""
+    rl = roof_level(project)
+    if rl is None:
+        raise AIError("There is no roof framing level to frame.")
+    g = project.grid
+    system = PROMPT_FILE.read_text(encoding="utf-8")
+    content = []
+    roof_plan = next((p for p in project.sheet.plans if p.kind == "roof"), None)
+    for n, plan in enumerate([p for p in (roof_plan, rl.plan) if p is not None], start=1):
+        png = project.image(plan.id, with_ga=False, long_side=1568)
+        content.append({"type": "text", "text": f"Image {n}: {plan.title}."})
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                    "data": base64.standard_b64encode(png).decode("ascii")}})
+    content.append({"type": "text", "text": "Read the roof's water flow (see \"The roof\" in your instructions) and return the "
+                    f"zones. Grid references are like '{g.ref(0, 0)}'."})
+    schema = {"type": "object", "$defs": {"ref": {"type": "string", "enum": g.all_refs()}},
+              "properties": {"roof": _roof_schema()}, "required": ["roof"], "additionalProperties": False}
+    answer = call(system, content, schema, progress, client, EFFORT["edit"])
+    project.checkpoint()
+    text = _apply_roof(project, answer.get("roof"))
+    project.chat.append({"role": "ai", "text": text})
+    return {"summary": text}
 
 
 def revise(project: Project, instruction: str, progress: Optional[Callable] = None, client=None) -> dict:

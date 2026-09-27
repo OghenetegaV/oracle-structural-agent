@@ -89,6 +89,20 @@ class Grid:
         j = next((k for k in range(len(self.h) - 1) if self.h[k].pos <= y <= self.h[k + 1].pos), None)
         return None if i is None or j is None else (i, j)
 
+    def insert(self, orient: str, pos: float, label: Optional[str] = None) -> int:
+        """Add a grid line (e.g. an intermediate line "1a" for a beam where the drawing has none). Returns its
+        index. References to existing intersections do not change; the caller remaps anything stored by bay or
+        by segment across the new line."""
+        axes = self.v if orient == "V" else self.h
+        k = next((n for n, a in enumerate(axes) if a.pos > pos), len(axes))
+        if label is None:
+            base = axes[k - 1].label if k > 0 else axes[0].label
+            taken = {a.label for a in self.v + self.h}
+            label = next(f"{base}{s}" for s in "abcdefghjkmnpqrstuvwxyz" if f"{base}{s}" not in taken)
+        lo, hi = min(a.lo for a in axes), max(a.hi for a in axes)
+        axes.insert(k, Axis(label, orient, round(pos, 1), lo, hi))
+        return k
+
     def to_dict(self) -> dict:
         return {"v": [a.to_dict() for a in self.v], "h": [a.to_dict() for a in self.h], "source": self.source,
                 "alpha_first": self.alpha_first, "notes": self.notes}

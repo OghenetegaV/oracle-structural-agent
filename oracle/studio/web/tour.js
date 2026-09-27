@@ -3,7 +3,7 @@
    any time after. Each step has a small looping SVG animation; nothing here talks to the server. */
 
 (function () {
-  const SEEN_KEY = "oracleStudio.tourSeen.v1";
+  const SEEN_KEY = "oracleStudio.tourSeen.v2";
   const grid = (x0, y0, xs, ys) =>
     xs.map((x, k) => `<line class="t-grid t-draw" style="--d:${k * 0.08}s" x1="${x}" y1="${y0 - 14}" x2="${x}" y2="${ys[ys.length - 1] + 14}"/>`).join("") +
     ys.map((y, k) => `<line class="t-grid t-draw" style="--d:${0.3 + k * 0.08}s" x1="${x0 - 14}" y1="${y}" x2="${xs[xs.length - 1] + 14}" y2="${y}"/>`).join("");
@@ -57,7 +57,7 @@
       title: "4 · Adjust it yourself",
       body: `<p>Use the toolbar above the drawing (or the keys):</p>
         <div class="t-keys"><span><kbd>C</kbd> Column: click a grid intersection</span><span><kbd>B</kbd> Beam: click a grid segment, or drag along a line</span>
-        <span><kbd>S</kbd> Slab: click a bay, or drag across several</span><span><kbd>E</kbd> Erase</span><span><kbd>V</kbd> Select: see why an element is there, and change its size</span>
+        <span><kbd>S</kbd> Slab: click a bay, or drag across several</span><span><kbd>G</kbd> Grid: add a grid line of your own</span><span><kbd>E</kbd> Erase</span><span><kbd>V</kbd> Select: see why an element is there, and change its size</span>
         <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo, anything</span></div>`,
       art: `${grid(70, 40, XS, YS)}${col(70, 40, 0, "t-still")}${col(250, 40, 0, "t-still")}${col(70, 160, 0, "t-still")}${col(250, 160, 0, "t-still")}
         <line class="t-beam t-still" x1="70" y1="40" x2="250" y2="40"/><line class="t-beam t-still" x1="70" y1="160" x2="250" y2="160"/>
@@ -87,11 +87,36 @@
         <g class="t-pop" style="--d:1.8s"><rect x="80" y="108" width="72" height="22" rx="5" class="t-mlabel"/><text x="116" y="123" text-anchor="middle" class="t-mlabel-t">5,000 mm</text></g>`,
     },
     {
-      title: "7 · Export",
+      title: "7 · Analyse and design",
+      body: `<p>On the <b>Design</b> step, check the design basis (concrete, steel, covers, storey heights, loads), then press <b>Analyse in STAAD and design</b>.</p>
+        <p>Oracle writes the STAAD.Pro model, STAAD analyses the whole frame in seconds, and Oracle designs every beam and column to <b>BS 8110</b>. Click any member to see its calculation clause by clause. Members that fail can be resized and re-run automatically.</p>`,
+      art: `<rect class="t-view" x="40" y="60" width="240" height="0.1"/>
+        <line class="t-beam t-still" x1="50" y1="70" x2="270" y2="70"/>
+        ${col(50, 70, 0, "t-still")}${col(160, 70, 0, "t-still")}${col(270, 70, 0, "t-still")}
+        ${[70, 95, 120, 145, 175, 200, 225, 250].map((x, k) => `<path class="t-load t-pop" style="--d:${0.1 + k * 0.05}s" d="M${x} 30v28m-4-6 4 6 4-6"/>`).join("")}
+        <path class="t-bmd t-draw" style="--d:1s" d="M50 110 C 60 95, 75 90, 80 100 C 90 150, 130 150, 150 115 C 155 100, 165 100, 170 115 C 190 150, 230 150, 240 100 C 245 90, 260 95, 270 110"/>
+        <g class="t-pop" style="--d:2.2s"><rect x="92" y="160" width="136" height="26" rx="6" class="t-mlabel"/><text x="160" y="178" text-anchor="middle" class="t-mlabel-t">3Y16 bottom · R8@175 ✓</text></g>`,
+    },
+    {
+      title: "8 · Detail drawings",
+      body: `<p>On the <b>Details</b> step, press <b>Make the detail drawings</b>. Oracle designs the footings, slabs and stairs, then details every member to <b>BS 8110</b>, <b>BS 8666</b> and the <b>Standard Method of Detailing</b>:</p>
+        <ul><li>S-101 foundations, S-201 beams, S-301 columns, S-401 slabs, S-501 staircases;</li>
+        <li>every bar labelled (<b>4Y16-03 T1</b>) and scheduled in a bar bending schedule.</li></ul>
+        <p>Page through every sheet, then download the DXF drawings and schedules, one by one or all in a ZIP.</p>`,
+      art: `<rect class="t-card t-pop" style="--d:.1s" x="30" y="40" width="260" height="120" rx="6"/>
+        <line class="t-beam t-still" x1="50" y1="80" x2="270" y2="80"/>
+        <line class="t-beam t-still" x1="50" y1="120" x2="270" y2="120"/>
+        <path class="t-bmd t-draw" style="--d:.5s" d="M56 88h96M168 88h96"/>
+        <path class="t-bmd t-draw" style="--d:1s" d="M60 104v8h200v-8"/>
+        ${[70, 85, 100, 115, 130, 190, 205, 220, 235, 250].map((x, k) => `<line class="t-load t-pop" style="--d:${1.4 + k * 0.06}s" x1="${x}" y1="84" x2="${x}" y2="116"/>`).join("")}
+        <g class="t-pop" style="--d:2.2s"><rect x="100" y="166" width="120" height="24" rx="6" class="t-mlabel"/><text x="160" y="182" text-anchor="middle" class="t-mlabel-t">3Y16-02 B1</text></g>`,
+    },
+    {
+      title: "9 · Export",
       body: `<p>On the <b>Export</b> step, download:</p>
         <ul><li><b>DXF</b>: every framing level on standard S- layers, with dimensions, tags and a schedule, ready for AutoCAD.</li>
         <li><b>PNG</b> pictures of each level.</li><li>A <b>CSV</b> schedule for Excel.</li></ul>
-        <p class="t-note">Sizes are preliminary rules of thumb for scheming, not a design.</p>`,
+        <p class="t-note">Sizes are the design's once the Design step has run.</p>`,
       art: `<g class="t-card t-pop" style="--d:.2s"><rect x="30" y="50" width="76" height="96" rx="8"/><text x="68" y="104" text-anchor="middle">DXF</text></g>
         <g class="t-card t-pop" style="--d:.6s"><rect x="122" y="50" width="76" height="96" rx="8"/><text x="160" y="104" text-anchor="middle">PNG</text></g>
         <g class="t-card t-pop" style="--d:1s"><rect x="214" y="50" width="76" height="96" rx="8"/><text x="252" y="104" text-anchor="middle">CSV</text></g>
@@ -137,6 +162,7 @@
   el("helpBtn").onclick = () => open(0);
   window.addEventListener("keydown", (e) => {
     if (!window.tourOpen()) {
+      if (!document.getElementById("gaChoice").hidden) return;
       if (e.key === "?" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); open(0); }
       return;
     }
@@ -147,5 +173,5 @@
 
   let seen = false;
   try { seen = localStorage.getItem(SEEN_KEY) === "1"; } catch { seen = false; }
-  if (!seen) setTimeout(() => open(0), 500);
+  if (!seen) setTimeout(() => { if (document.getElementById("gaChoice").hidden) open(0); }, 500);
 })();

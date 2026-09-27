@@ -4,8 +4,9 @@ Purpose:
     The GA itself, and everything that follows from it. A GA is stored per framing level as three sets
     on the structural grid: columns (grid intersections), beams (grid segments between neighbouring
     intersections) and slabs (grid bays). From those, `analyse` works out the real structure: beam
-    members between supports and their spans, slab panels and their spans and span type, preliminary
-    sizes by stated rules of thumb, column tributary loads, element numbering, and the engineering checks
+    members between supports and their spans, slab panels and their spans and span type, the sections
+    (the standard initial sizes until the design changes them), column tributary loads, element numbering,
+    and the engineering checks
     (unsupported beam ends, long spans, columns standing in rooms or stairs, columns with nothing below,
     walls above with no beam under them, free slab edges).
 
@@ -24,9 +25,10 @@ Status:
     Oracle Studio.
 
 Migration/Notes:
-    Sizes are PRELIMINARY (BS 8110 span/depth rules of thumb and a 12 kN/m2 per-floor column load), for
-    scheming only: they are not a design and every one is labelled as such. Off-grid members, cantilevers
-    and transfer structures are reported, not modelled.
+    Every member starts at the office's standard initial size (columns 225 x 225, beams 225 x 450, roof
+    beams 225 x 300, slabs 150 mm). Those go into STAAD.Pro; the BS 8110 design then confirms them or
+    enlarges them (oracle.studio.design), and every size says who set it: "initial", "design" or "engineer".
+    Off-grid members, cantilevers and transfer structures are reported, not modelled.
 """
 
 from __future__ import annotations
@@ -35,36 +37,24 @@ import math
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import loads as loads_mod
 from .grid import Grid, PlanFacts
 
 FLOOR_LOAD_KPA = 12.0          # factored load per suspended floor, slab + finishes + partitions + imposed (preliminary)
 ROOF_LOAD_KPA = 3.0            # factored roof load (sheeting on trusses) where a level has no slab
-COLUMN_STRESS = 11.8           # N/mm2: 0.35 fcu + 0.67 fy x 1% steel, fcu 25, fy 460 (BS 8110 short braced column)
-MIN_COLUMN = 225
-MIN_BEAM_DEPTH = 300
+INITIAL_COLUMN = (225, 225)
+INITIAL_BEAM = (225, 450)
+INITIAL_ROOF_BEAM = (225, 300)
+INITIAL_SLAB = 150
 SPAN_WARN_MM = 7500.0
 SPAN_LIMIT_MM = 10000.0
 SLAB_SPAN_WARN_MM = 6000.0
 WALL_NEAR_MM = 300.0
+WALL_THICKNESS = 225.0         # blockwork walls the columns sit in; a column's faces are kept flush with them
 
 
-def _up25(v: float) -> int:
-    return int(math.ceil(v / 25.0) * 25)
-
-
-def beam_section(span: float, continuous: bool) -> tuple:
-    depth = max(MIN_BEAM_DEPTH, _up25(span / (15.0 if continuous else 12.0)))
-    return (225 if depth <= 600 else 300, depth)
-
-
-def slab_thickness(lx: float, continuous: bool) -> int:
-    d = lx / ((26.0 if continuous else 20.0) * 1.3)
-    return max(125, _up25(d + 30.0))
-
-
-def column_section(load_kn: float) -> tuple:
-    side = max(MIN_COLUMN, _up25(math.sqrt(load_kn * 1000.0 / COLUMN_STRESS)))
-    return (side, side)
+def initial_beam(level: "LevelGA") -> tuple:
+    return INITIAL_ROOF_BEAM if level.is_roof else INITIAL_BEAM
 
 
 # --- storage ---------------------------------------------------------------------------------------------------
@@ -82,17 +72,33 @@ class LevelGA:
     columns: dict = field(default_factory=dict)     # ref -> {"reason", "source"}
     beams: dict = field(default_factory=dict)       # "A/1~A/2" -> {"reason", "source"}
     slabs: dict = field(default_factory=dict)       # bay name -> {"reason", "source"}
-    sizes: dict = field(default_factory=dict)       # element key -> [b, h] engineer overrides
+    sizes: dict = field(default_factory=dict)       # element key -> [b, h], replacing the initial size
+    sized_by: dict = field(default_factory=dict)    # element key -> "design" | "engineer" (who set sizes[key])
     notes: str = ""
+
+    @property
+    def is_roof(self) -> bool:
+        return self.prefix == "R"
+
+    def set_size(self, key: str, section, by: str) -> None:
+        if section:
+            self.sizes[key] = [int(v) for v in section]
+            self.sized_by[key] = by
+        else:
+            self.sizes.pop(key, None)
+            self.sized_by.pop(key, None)
+
+    def sized(self, key: str) -> str:
+        return self.sized_by.get(key, "engineer") if key in self.sizes else "initial"
 
     def to_dict(self) -> dict:
         return {"plan_id": self.plan_id, "name": self.name, "prefix": self.prefix, "columns": self.columns,
-                "beams": self.beams, "slabs": self.slabs, "sizes": self.sizes, "notes": self.notes}
+                "beams": self.beams, "slabs": self.slabs, "sizes": self.sizes, "sized_by": self.sized_by, "notes": self.notes}
 
     @classmethod
     def from_dict(cls, d: dict) -> "LevelGA":
         return cls(d["plan_id"], d["name"], d["prefix"], dict(d.get("columns", {})), dict(d.get("beams", {})),
-                   dict(d.get("slabs", {})), dict(d.get("sizes", {})), d.get("notes", ""))
+                   dict(d.get("slabs", {})), dict(d.get("sizes", {})), dict(d.get("sized_by", {})), d.get("notes", ""))
 
     # --- edits, all on the grid ------------------------------------------------------------------------------
 
@@ -156,6 +162,135 @@ class LevelGA:
         return n
 
 
+def node_sides(grid: Grid, i: int, j: int, beam_segs: set, slab_cells: set, facts: Optional[PlanFacts]) -> dict:
+    """What leaves a node on each side ("-x", "+x", "-y", "+y"): a wall along the grid line (walls), a beam
+    (beams), or slab touching it (slab). Tells a column which way to lie and where it may stand off the grid."""
+    nv, nh = len(grid.v), len(grid.h)
+    wall_h = facts.wall_h if facts else {}
+    wall_v = facts.wall_v if facts else {}
+
+    def seg(a, b):
+        return seg_key(grid, a, b)
+    out = {}
+    for side, (di, dj) in (("-x", (-1, 0)), ("+x", (1, 0)), ("-y", (0, -1)), ("+y", (0, 1))):
+        i2, j2 = i + di, j + dj
+        inside = 0 <= i2 < nv and 0 <= j2 < nh
+        if di:
+            wall = inside and wall_h.get((min(i, i2), j), 0.0) >= 0.6
+            bays = [(min(i, i2), j - 1), (min(i, i2), j)]
+        else:
+            wall = inside and wall_v.get((i, min(j, j2)), 0.0) >= 0.6
+            bays = [(i - 1, min(j, j2)), (i, min(j, j2))]
+        beam = inside and seg((i, j), (i2, j2)) in beam_segs
+        out[side] = {"wall": bool(wall), "beam": bool(beam), "slab": any(c in slab_cells for c in bays)}
+    return out
+
+
+def column_long_axis(sides: dict) -> Optional[str]:
+    """The direction a rectangular column should lie in: along its walls (else its beams)."""
+    def score(axis, what):
+        return sum(sides[f"{sg}{axis}"][what] for sg in "-+")
+    for what in ("wall", "beam"):
+        x, y = score("x", what), score("y", what)
+        if x != y:
+            return "x" if x > y else "y"
+    return None
+
+
+def column_offset(section, sides: dict) -> tuple:
+    """(dx, dy) of a column's centre from its grid node, so that a column longer or wider than the wall stays
+    inside the walls: where something leaves the node on one side only, the column moves that way until its
+    other face is flush with the face of the wall on the grid line (an eccentric column)."""
+    out = []
+    for dim, axis in zip(section, "xy"):
+        extra = (float(dim) - WALL_THICKNESS) / 2.0
+        if extra <= 0:
+            out.append(0.0)
+            continue
+        neg = any(sides[f"-{axis}"].values())
+        pos = any(sides[f"+{axis}"].values())
+        out.append(extra if pos and not neg else -extra if neg and not pos else 0.0)
+    return round(out[0], 1), round(out[1], 1)
+
+
+def _panel_use(level: "LevelGA", grid: Grid, cells, above: Optional[PlanFacts]) -> tuple:
+    """(use, where it came from, [(use, room name) found]) of a slab panel: the engineer's choice on any of its
+    bays, else the room names and stairs of the floor it carries (the plan above this framing level), else the
+    roof or the default. A panel of several uses takes the heaviest."""
+    chosen = [level.slabs.get(grid.bay_name(i, j), {}).get("use") for i, j in cells]
+    chosen = [u for u in chosen if u in loads_mod.USES]
+    if chosen:
+        return loads_mod.heaviest(chosen), "engineer", []
+    found = []
+    if above is not None:
+        for i, j in cells:
+            x0, x1, y0, y1 = grid.v[i].pos, grid.v[i + 1].pos, grid.h[j].pos, grid.h[j + 1].pos
+            for x, y, text in above.rooms:
+                if x0 <= x <= x1 and y0 <= y <= y1:
+                    use = loads_mod.classify(text)
+                    if use:
+                        found.append((use, text))
+            for sx0, sy0, sx1, sy1 in above.stairs:
+                ov = max(0.0, min(x1, sx1) - max(x0, sx0)) * max(0.0, min(y1, sy1) - max(y0, sy0))
+                if ov > 0.25 * (x1 - x0) * (y1 - y0):
+                    found.append(("circulation", "stair"))
+    found = list(dict.fromkeys(found))
+    if found:
+        return loads_mod.heaviest([u for u, _ in found]), "plan", found
+    # a room's name is written once, in one of its bays: the others take the nearest name in sight (no wall
+    # between them on the plan)
+    if above is not None:
+        near = [_room_in_sight(above, ((grid.v[i].pos + grid.v[i + 1].pos) / 2, (grid.h[j].pos + grid.h[j + 1].pos) / 2))
+                for i, j in cells]
+        near = list(dict.fromkeys(n for n in near if n))
+        if near:
+            return loads_mod.heaviest([u for u, _ in near]), "nearby", near
+    if above is None and level.is_roof:
+        return "roof", "roof", []
+    return "default", "default", []
+
+
+ROOM_SIGHT_MM = 12000.0
+
+
+def _crosses(p, q, a, b) -> bool:
+    """Whether segments p-q and a-b properly cross."""
+    def orient(u, v, w):
+        return (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
+    d1, d2 = orient(a, b, p), orient(a, b, q)
+    d3, d4 = orient(p, q, a), orient(p, q, b)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def _room_in_sight(facts: PlanFacts, at) -> Optional[tuple]:
+    """(use, room name) of the nearest classified room name that can be seen from `at` without crossing a wall,
+    cached on the plan's facts."""
+    cache = facts.__dict__.setdefault("_sight", {})
+    key = (round(at[0]), round(at[1]))
+    if key in cache:
+        return cache[key]
+    best = None
+    for x, y, text in facts.rooms:
+        use = loads_mod.classify(text)
+        if not use:
+            continue
+        dist = math.hypot(x - at[0], y - at[1])
+        if dist > ROOM_SIGHT_MM or (best is not None and dist >= best[0]):
+            continue
+        lo_x, hi_x, lo_y, hi_y = min(x, at[0]), max(x, at[0]), min(y, at[1]), max(y, at[1])
+        blocked = False
+        for a, b in facts.walls:
+            if max(a[0], b[0]) < lo_x or min(a[0], b[0]) > hi_x or max(a[1], b[1]) < lo_y or min(a[1], b[1]) > hi_y:
+                continue
+            if _crosses(at, (x, y), a, b):
+                blocked = True
+                break
+        if not blocked:
+            best = (dist, use, text)
+    cache[key] = (best[1], best[2]) if best else None
+    return cache[key]
+
+
 def _bays(grid: Grid) -> dict:
     return {grid.bay_name(i, j): (i, j) for i in range(len(grid.v) - 1) for j in range(len(grid.h) - 1)}
 
@@ -190,7 +325,8 @@ def _room_at(facts: PlanFacts, x: float, y: float) -> Optional[str]:
 
 
 def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above: Optional[PlanFacts],
-                  below_columns: Optional[set], column_loads_above: dict, numbering: dict) -> dict:
+                  below_columns: Optional[set], column_loads_above: dict, numbering: dict,
+                  below_beams: Optional[set] = None) -> dict:
     """Everything the UI, the export and the AI need about one framing level. `column_loads_above` maps a
     ref to the factored axial load (kN) its column carries from the levels above; `numbering` maps a
     column ref to its C-number (shared across levels)."""
@@ -247,8 +383,11 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
 
     # members of one continuous line of beams share continuity
     line_counts: dict = {}
+    ends_on_line: dict = {}
     for m in members:
         line_counts[(m[0], m[1])] = line_counts.get((m[0], m[1]), 0) + 1
+        for n in (m[2], m[3]):
+            ends_on_line[(m[0], m[1], n)] = ends_on_line.get((m[0], m[1], n), 0) + 1
     members.sort(key=lambda m: (0 if m[0] == "H" else 1, -grid.h[m[1]].pos if m[0] == "H" else grid.v[m[1]].pos, m[2]))
     beams_out = []
     for k, (orient, axis, s, e) in enumerate(members, start=1):
@@ -261,20 +400,23 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
         continuous = line_counts[(orient, axis)] > 1
         bid = f"{level.prefix}B{k}"
         key = f"beam:{grid.ref(*a)}-{grid.ref(*b)}"
-        section = tuple(level.sizes.get(key) or beam_section(span, continuous))
+        section = tuple(level.sizes.get(key) or initial_beam(level))
         first = seg(a, (a[0], a[1] + 1) if orient == "V" else (a[0] + 1, a[1]))
         meta = level.beams.get(first, {})
         beams_out.append({"id": bid, "key": key, "from": grid.ref(*a), "to": grid.ref(*b), "a": [round(pa[0]), round(pa[1])],
                           "b": [round(pb[0]), round(pb[1])], "span": round(span), "section": list(section),
-                          "sized": "engineer" if key in level.sizes else "rule", "continuous": continuous,
+                          "sized": level.sized(key), "continuous": continuous,
+                          # an end is continuous where the next beam on the line carries on from it; otherwise it is a
+                          # discontinuous (pinned) end
+                          "cont_a": ends_on_line[(orient, axis, s)] > 1, "cont_b": ends_on_line[(orient, axis, e)] > 1,
                           "reason": meta.get("reason", ""), "source": meta.get("source", "")})
         mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
         if span > SPAN_LIMIT_MM:
             issues.append(Issue("error", f"{bid} spans {span / 1000:.1f} m between {grid.ref(*a)} and {grid.ref(*b)}: too long "
                                          "for an ordinary RC beam. Add a column or rethink the framing.", mid, bid))
         elif span > SPAN_WARN_MM:
-            issues.append(Issue("warning", f"{bid} spans {span / 1000:.1f} m; expect a deep beam ({section[1]} mm). "
-                                           "A column in between would help if the architecture allows it.", mid, bid))
+            issues.append(Issue("warning", f"{bid} spans {span / 1000:.1f} m; expect the design to need a deeper beam than "
+                                           f"{section[1]} mm. A column in between would help if the architecture allows it.", mid, bid))
         for end in (a, b):
             if not supported(end[0], end[1], orient):
                 perp = _perpendicular_beams(grid, beam_segs, end, orient)
@@ -304,7 +446,23 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
     groups: dict = {}
     for c in slab_cells:
         groups.setdefault(find(c), []).append(c)
-    panels = sorted(groups.values(), key=lambda cs: (-max(grid.h[j + 1].pos for _, j in cs), min(grid.v[i].pos for i, _ in cs)))
+    # a slab that is not a rectangle (an L, or a ring of corridor bays) spans as rectangles: split it into the
+    # largest rectangles it contains, each a panel of its own, joined to its neighbours without a beam
+    joined: set = set()                     # (cell, cell) pairs inside one slab but in different panels
+    rects = []
+    for cells in groups.values():
+        parts = _rectangles(set(cells), grid)
+        if len(parts) > 1:
+            where = {c: n for n, part in enumerate(parts) for c in part}
+            for c in cells:
+                for d in ((1, 0), (0, 1)):
+                    o = (c[0] + d[0], c[1] + d[1])
+                    if o in where and where[o] != where[c]:
+                        joined.add((c, o))
+                        joined.add((o, c))
+        rects.extend(parts)
+    panels = sorted(rects, key=lambda cs: (-max(grid.h[j + 1].pos for _, j in cs), min(grid.v[i].pos for i, _ in cs)))
+    panel_of = {c: n for n, cs in enumerate(panels) for c in cs}
     slabs_out = []
     bay_area_by_node: dict = {}
     for k, cells in enumerate(panels, start=1):
@@ -314,24 +472,32 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
         y0 = min(grid.h[j].pos for _, j in cells)
         y1 = max(grid.h[j + 1].pos for _, j in cells)
         lx, ly = sorted((x1 - x0, y1 - y0))
-        neighbours = any(((i + di, j + dj) in slab_cells and find((i + di, j + dj)) != find(cells[0]))
+        neighbours = any(((i + di, j + dj) in slab_cells and panel_of[(i + di, j + dj)] != panel_of[cells[0]])
                          for i, j in cells for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-        thickness = level.sizes.get(f"slab:{sid}", [None, None])[1] if f"slab:{sid}" in level.sizes else slab_thickness(lx, neighbours)
+        thickness = level.sizes[f"slab:{sid}"][1] if f"slab:{sid}" in level.sizes else INITIAL_SLAB
         kind = "two-way" if ly / max(lx, 1.0) <= 2.0 else "one-way"
         free_edges = []
         for i, j in cells:
             for (di, dj), (na, nb) in (((0, -1), ((i, j), (i + 1, j))), ((0, 1), ((i, j + 1), (i + 1, j + 1))),
                                        ((-1, 0), ((i, j), (i, j + 1))), ((1, 0), ((i + 1, j), (i + 1, j + 1)))):
-                if (i + di, j + dj) in cells:
+                if (i + di, j + dj) in cells or ((i, j), (i + di, j + dj)) in joined:
                     continue
                 if seg(na, nb) not in beam_segs:
                     free_edges.append(f"{grid.ref(*na)}–{grid.ref(*nb)}")
         big = max(cells, key=lambda c: (grid.v[c[0] + 1].pos - grid.v[c[0]].pos) * (grid.h[c[1] + 1].pos - grid.h[c[1]].pos))
         label_at = ((grid.v[big[0]].pos + grid.v[big[0] + 1].pos) / 2, (grid.h[big[1]].pos + grid.h[big[1] + 1].pos) / 2)
         meta = level.slabs.get(grid.bay_name(*cells[0]), {})
+        use, use_from, found = _panel_use(level, grid, cells, above)
         slabs_out.append({"id": sid, "bays": [[i, j] for i, j in sorted(cells)], "lx": round(lx), "ly": round(ly),
                           "type": kind, "thickness": thickness, "at": [round(label_at[0]), round(label_at[1])],
-                          "free_edges": free_edges, "reason": meta.get("reason", ""), "source": meta.get("source", "")})
+                          "free_edges": free_edges, "reason": meta.get("reason", ""), "source": meta.get("source", ""),
+                          "use": use, "use_label": loads_mod.label(use), "use_from": use_from, "rooms": found,
+                          "qk": loads_mod.USES[use][1]})
+        kinds = {u for u, _ in found if loads_mod.USES[u][1] != loads_mod.USES[use][1]} if use_from == "plan" else set()
+        if kinds:
+            issues.append(Issue("info", f"Slab {sid} spans more than one use ({', '.join(sorted({n for _, n in found}))}); "
+                                        f"it is loaded for the heaviest, {loads_mod.label(use).lower()} "
+                                        f"({loads_mod.USES[use][1]} kN/m²).", label_at, sid))
         if lx > SLAB_SPAN_WARN_MM:
             issues.append(Issue("warning", f"Slab {sid} has a {lx / 1000:.1f} m short span; a beam across it would keep the "
                                            f"slab to a normal thickness.", label_at, sid))
@@ -360,17 +526,24 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
         load = bay_area_by_node.get(ref, 0.0) + column_loads_above.get(ref, 0.0)
         loads[ref] = load
         key = f"col:{ref}"
-        section = tuple(level.sizes.get(key) or column_section(load))
+        section = tuple(level.sizes.get(key) or INITIAL_COLUMN)          # (along x, along y)
         cid = f"C{numbering.get(ref, '?')}"
         meta = level.columns[ref]
+        sides = node_sides(grid, i, j, beam_segs, slab_cells, facts)
+        dx, dy = column_offset(section, sides)
         cols_out.append({"id": cid, "key": key, "ref": ref, "x": round(x), "y": round(y), "section": list(section),
-                         "sized": "engineer" if key in level.sizes else "rule", "load_kn": round(load),
+                         "offset": [dx, dy], "long_axis": column_long_axis(sides),
+                         "sized": level.sized(key), "load_kn": round(load),
                          "stacked": below_columns is None or ref in below_columns, "reason": meta.get("reason", ""), "source": meta.get("source", "")})
         connected = any(k in beam_segs for k in _node_segs(grid, i, j))
         if not connected:
             issues.append(Issue("warning", f"{cid} at {ref} has no beam framing into it at the {level.name.lower()} level.", (x, y), cid))
         if below_columns is not None and ref not in below_columns:
-            issues.append(Issue("warning", f"{cid} at {ref} has no column below it: its load needs a transfer beam.", (x, y), cid))
+            if below_beams and any(k in below_beams for k in _node_segs(grid, i, j)):
+                issues.append(Issue("info", f"{cid} at {ref} stands on a beam of the floor below (a stub column); that beam "
+                                            "carries it.", (x, y), cid))
+            else:
+                issues.append(Issue("warning", f"{cid} at {ref} has no column below it: its load needs a transfer beam.", (x, y), cid))
         if facts is not None:
             if facts.walls and min(_dist_point_seg((x, y), a, b) for a, b in facts.walls) > WALL_NEAR_MM:
                 room = _room_at(facts, x, y)
@@ -421,6 +594,29 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
             "slabs": slabs_out, "issues": [s.to_dict() for s in issues], "notes": level.notes, "column_loads": loads,
             "counts": {"columns": len(cols_out), "beams": len(beams_out), "slabs": len(slabs_out),
                        "errors": sum(s.severity == "error" for s in issues), "warnings": sum(s.severity == "warning" for s in issues)}}
+
+
+def _rectangles(cells: set, grid: Grid) -> list:
+    """Split a set of bays into rectangles, largest area first (a rectangle is a single panel as it is)."""
+    left = set(cells)
+    out = []
+    while left:
+        best, best_area = None, -1.0
+        for (i0, j0) in left:
+            for i1 in range(i0, max(i for i, _ in left) + 1):
+                if (i1, j0) not in left:
+                    break
+                j1 = j0
+                while all((i, j1 + 1) in left for i in range(i0, i1 + 1)):
+                    j1 += 1
+                a = (grid.v[i1 + 1].pos - grid.v[i0].pos) * (grid.h[j1 + 1].pos - grid.h[j0].pos)
+                if a > best_area:
+                    best, best_area = (i0, j0, i1, j1), a
+        i0, j0, i1, j1 = best
+        part = [(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
+        out.append(part)
+        left -= set(part)
+    return out
 
 
 def _share(acc: dict, grid: Grid, cols: set, corners: list, load: float) -> None:

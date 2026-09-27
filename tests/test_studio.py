@@ -31,7 +31,7 @@ from unittest import mock
 import ezdxf
 
 from oracle.studio import ai, project as project_mod
-from oracle.studio.ga import LevelGA, analyse_level, beam_section, column_section, slab_thickness
+from oracle.studio.ga import LevelGA, analyse_level
 from oracle.studio.grid import Axis, Grid, PlanFacts
 from oracle.studio.project import Project
 from oracle.studio.sheet import open_sheet
@@ -152,7 +152,7 @@ class GARules(unittest.TestCase):
         r = self.analyse()
         self.assertEqual(r["counts"]["errors"], 0)
 
-    def test_long_spans_are_flagged_and_sized_deeper(self):
+    def test_long_spans_are_flagged(self):
         g = hand_grid(xs=(0, 8000, 19000))
         self.g = g
         for ref in ("A/1", "A/2", "A/3"):
@@ -162,7 +162,6 @@ class GARules(unittest.TestCase):
         by_span = {b["span"]: b for b in r["beams"]}
         self.assertTrue(any(i["severity"] == "warning" and i["element"] == by_span[8000]["id"] for i in r["issues"]))
         self.assertTrue(any(i["severity"] == "error" and i["element"] == by_span[11000]["id"] for i in r["issues"]))
-        self.assertGreater(by_span[11000]["section"][1], by_span[8000]["section"][1])
 
     def test_slab_bays_join_into_one_panel_where_no_beam_divides_them(self):
         frame(self.ga, self.g)
@@ -179,17 +178,30 @@ class GARules(unittest.TestCase):
         self.assertEqual(len(r["slabs"][0]["free_edges"]), 4)
         self.assertTrue(any("no beam under them" in i["message"] for i in r["issues"]))
 
-    def test_sizes_follow_the_rules_and_an_override_wins(self):
-        self.assertLess(beam_section(4000, True)[1], beam_section(4000, False)[1])
-        self.assertLess(beam_section(4000, False)[1], beam_section(7000, False)[1])
-        self.assertLess(slab_thickness(3000, True), slab_thickness(6000, True))
-        self.assertEqual(column_section(100), (225, 225))
-        self.assertGreater(column_section(3000)[0], 225)
+    def test_every_member_starts_at_the_standard_initial_size(self):
         frame(self.ga, self.g)
-        self.ga.sizes["col:B/2"] = [300, 600]
         r = self.analyse()
-        col = next(c for c in r["columns"] if c["ref"] == "B/2")
-        self.assertEqual((col["section"], col["sized"]), ([300, 600], "engineer"))
+        self.assertEqual({tuple(c["section"]) for c in r["columns"]}, {(225, 225)})
+        self.assertEqual({tuple(b["section"]) for b in r["beams"]}, {(225, 450)})
+        self.assertEqual({s["thickness"] for s in r["slabs"]}, {150})
+        self.assertEqual({c["sized"] for c in r["columns"] + r["beams"]}, {"initial"})
+        roof = LevelGA("P2", "Roof", "R")
+        frame(roof, self.g)
+        rr = analyse_level(roof, self.g, no_facts(), None, None, {}, {})
+        self.assertEqual({tuple(b["section"]) for b in rr["beams"]}, {(225, 300)})
+
+    def test_a_size_says_who_set_it(self):
+        frame(self.ga, self.g)
+        self.ga.set_size("col:B/2", [300, 300], "design")
+        self.ga.set_size("col:A/1", [300, 600], "engineer")
+        r = self.analyse()
+        by_ref = {c["ref"]: c for c in r["columns"]}
+        self.assertEqual((by_ref["B/2"]["section"], by_ref["B/2"]["sized"]), ([300, 300], "design"))
+        self.assertEqual((by_ref["A/1"]["section"], by_ref["A/1"]["sized"]), ([300, 600], "engineer"))
+        self.ga.set_size("col:A/1", None, "engineer")
+        self.assertEqual(self.analyse()["columns"][0]["sized"], "initial")
+        again = LevelGA.from_dict(self.ga.to_dict())
+        self.assertEqual(again.sized("col:B/2"), "design")
 
     def test_column_loads_come_from_the_slab_bays_and_the_levels_above(self):
         frame(self.ga, self.g)
@@ -519,6 +531,30 @@ class StudioServer(unittest.TestCase):
         self.assertEqual(rows[0][:3], ["Level", "Element", "Type"])
         self.assertTrue(any(r[2] == "Column" and r[3] == "A/1" for r in rows[1:]))
 
+    def test_adding_and_removing_a_grid_line(self):
+        snap = self.open()
+        first = snap["grid"]["v"][0]
+        r = self.client.post("/api/grid", json={"op": "add", "from": first["label"], "offset": 1500}).json()
+        added = r["added"]
+        self.assertIn(added, [a["label"] for a in r["grid"]["v"]])
+        self.assertEqual(r["extra_axes"][0]["label"], added)
+        self.assertEqual(next(a for a in r["grid"]["v"] if a["label"] == added)["pos"], first["pos"] + 1500)
+        bad = self.client.post("/api/grid", json={"op": "add", "from": first["label"], "offset": 1550})
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.client.post("/api/grid", json={"op": "remove", "label": first["label"]}).status_code, 400)
+        r = self.client.post("/api/undo").json()
+        self.assertNotIn(added, [a["label"] for a in r["grid"]["v"]])
+        r = self.client.post("/api/redo").json()
+        r = self.client.post("/api/grid", json={"op": "remove", "label": added}).json()
+        self.assertEqual(r["extra_axes"], [])
+        level = r["levels"][0]["plan_id"]
+        self.client.post("/api/ga/edit", json={"level": level, "op": "column", "ref": "A/1"})
+        bad = self.client.post("/api/ga/edit", json={"level": level, "op": "size", "key": "col:A/1", "section": [225, 600]})
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("widen", bad.json()["detail"])
+        ok = self.client.post("/api/ga/edit", json={"level": level, "op": "size", "key": "col:A/1", "section": [450, 225]})
+        self.assertEqual(ok.status_code, 200)
+
     def test_choosing_plans_and_the_drawing_for_the_viewer(self):
         snap = self.open()
         first = next(v for v in snap["views"] if v["title"] == "FIRST FLOOR PLAN")
@@ -545,6 +581,35 @@ class StudioServer(unittest.TestCase):
         r = self.client.post("/api/key", json={"key": "hello"})
         self.assertEqual(r.status_code, 400)
         self.assertIn("sk-ant-", r.json()["detail"])
+
+    def test_the_server_reports_whether_its_code_is_current(self):
+        from oracle.studio import server
+        st = self.client.get("/api/status").json()
+        self.assertEqual(st["build"], st["current"])
+        with mock.patch.object(server, "code_build", return_value="changed"):
+            st = self.client.get("/api/status").json()
+        self.assertNotEqual(st["build"], st["current"])
+
+    def test_shutdown_saves_and_stops(self):
+        from oracle.studio import server
+        self.open()
+        with mock.patch.object(server.os, "_exit") as exit_, mock.patch.object(project_mod.Project, "save") as save:
+            self.assertTrue(self.client.post("/api/shutdown").json()["stopping"])
+            time.sleep(0.7)
+        save.assert_called()
+        exit_.assert_called_once_with(0)
+
+    def test_the_launcher_reuses_a_current_studio_and_replaces_an_old_one(self):
+        from oracle.studio import __main__ as launcher
+        with mock.patch.object(launcher, "_existing", return_value=None):
+            self.assertFalse(launcher._replace_old(8765, "abc"))
+        with mock.patch.object(launcher, "_existing", return_value={"build": "abc"}):
+            self.assertTrue(launcher._replace_old(8765, "abc"))
+        with mock.patch.object(launcher, "_existing", return_value={"build": "old"}), \
+                mock.patch.object(launcher.urllib.request, "urlopen") as urlopen, \
+                mock.patch.object(launcher, "_port_free", return_value=True):
+            self.assertFalse(launcher._replace_old(8765, "abc"))
+        self.assertTrue(urlopen.call_args[0][0].full_url.endswith("/api/shutdown"))
 
     def test_the_page_is_served(self):
         page = self.client.get("/")

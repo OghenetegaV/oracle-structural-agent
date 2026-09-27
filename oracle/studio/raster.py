@@ -130,10 +130,11 @@ def render_plan(sheet: Sheet, plan: PlanView, grid: Grid, *, ga: Optional[dict] 
             half = max(4, int(f.scale * 150))
             d.rectangle([c[0] - half, c[1] - half, c[0] + half, c[1] + half], outline=(150, 150, 150), width=2)
         for c in ga.get("columns", []):
-            p = f(c["x"], c["y"])
-            half = max(5, int(f.scale * max(c["section"]) / 2))
-            d.rectangle([p[0] - half, p[1] - half, p[0] + half, p[1] + half], fill=(30, 30, 30))
-            d.text((p[0] + half + 2, p[1] - half - tag_font.size), c["id"], fill=(30, 30, 30), font=tag_font)
+            dx, dy = c.get("offset") or (0, 0)
+            p = f(c["x"] + dx, c["y"] + dy)
+            hx, hy = max(5, int(f.scale * c["section"][0] / 2)), max(5, int(f.scale * c["section"][1] / 2))
+            d.rectangle([p[0] - hx, p[1] - hy, p[0] + hx, p[1] + hy], fill=(30, 30, 30))
+            d.text((p[0] + hx + 2, p[1] - hy - tag_font.size), c["id"], fill=(30, 30, 30), font=tag_font)
 
     if title:
         d.text((14, 8), title, fill=(30, 30, 30), font=_font(max(14, long_side // 60)))

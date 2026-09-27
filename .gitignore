@@ -18,3 +18,7 @@ input_dwgs/_wizard/
 *.oracle.geometry.json.gz
 projects/
 input_dwgs/uploads/
+
+# AutoCAD lock files (a drawing open in AutoCAD)
+*.dwl
+*.dwl2

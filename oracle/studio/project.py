@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 from .ga import LevelGA, analyse_level
+from .loads import table as loads_table
 from .grid import Grid, align_to, extract_grid, plan_facts
 from .raster import render_plan
 from .sheet import PlanView, Sheet, open_sheet
@@ -84,6 +85,15 @@ class Project:
         self.levels: list = []
         self.chat: list = []             # {"role": "engineer" | "ai" | "system", "text": ...}
         self.summary: str = ""
+        self.basis: dict = {}            # design basis (oracle.studio.staad.DesignBasis as a dict)
+        self.info: dict = {}             # the drawings' title block: title, location, drawn/checked/approved by and dates
+        self.decisions: dict = {}        # the engineer's answers to the design's questions ("links_150", "dismissed": beam keys)
+        self.roof: dict = {}             # {"zones": [{"from", "to", "flow", "why"}], "note", "source"}: the roof's water flow
+        self.extra_axes: list = []       # grid lines Studio added (e.g. "1a" for an intermediate roof beam)
+        self.mode: str = "architecture"  # "architecture": lay out a GA over the plans; "ga": the drawing is the GA
+        self.mode_chosen: bool = False
+        from .ga_import import detect_ga
+        self.detected = detect_ga(sheet)
         self.history: list = []
         self.redo_stack: list = []
         self.updated = _now()
@@ -94,6 +104,8 @@ class Project:
 
     @property
     def framed_plans(self) -> list:
+        if self.mode == "ga":                # every GA view (the roof GA included) is a framing level of its own
+            return sorted([p for p in self.sheet.plans if p.include], key=lambda p: p.order)
         return sorted([p for p in self.sheet.plans if p.include and p.kind != "roof"], key=lambda p: p.order)
 
     def setup(self, keep: Optional[dict] = None) -> None:
@@ -107,6 +119,9 @@ class Project:
         grids = {p.id: extract_grid(self.sheet, p) for p in self.sheet.plans if p.include or p.kind == "roof"}
         master = max(plans, key=lambda p: (grids[p.id].source == "drawn", len(grids[p.id].v) + len(grids[p.id].h), -p.order))
         self.grid, self.grid_plan_id = grids[master.id], master.id
+        for ax in getattr(self, "extra_axes", []):
+            if not any(a.label == ax["label"] for a in self.grid.v + self.grid.h):
+                self.grid.insert(ax["orient"], ax["pos"], ax["label"])
         self.shifts = {master.id: (0.0, 0.0)}
         for pid, g in grids.items():
             if pid != master.id:
@@ -120,11 +135,39 @@ class Project:
         keep = keep or {}
         self.levels = []
         for k, plan in enumerate(plans):
-            above = next((p for p in storeys if p.order > plan.order), None)
-            key = above.level_key if above is not None else "ROOF"
+            if self.mode == "ga":
+                key, above = plan.level_key or f"FLOOR:{k + 1}", None
+            else:
+                above = next((p for p in storeys if p.order > plan.order), None)
+                key = above.level_key if above is not None else "ROOF"
             ga = keep.get(plan.id) or LevelGA(plan.id, level_name(key), level_prefix(key))
             ga.name, ga.prefix = level_name(key), level_prefix(key)
             self.levels.append(Level(ga, plan, above if above is not None and above.kind != "roof" else None))
+
+    def use_existing_ga(self) -> dict:
+        """The drawing is a GA: read it in, one framing level per GA view."""
+        from .ga_import import ga_views, import_levels
+        self.checkpoint()
+        self.mode, self.mode_chosen = "ga", True
+        chosen = {v.id for v in ga_views(self.sheet)}
+        for v in self.sheet.views:
+            v.include = v.id in chosen
+        self.setup()
+        report = import_levels(self)
+        parts = [f"{l['name']}: {l['columns']} columns, {l['beam_segments']} beam segments, {l['slab_bays']} slab bays"
+                 for l in report["levels"]]
+        skipped = []
+        if report["off_grid_columns"]:
+            skipped.append(f"{report['off_grid_columns']} column(s) off the grid")
+        if report["off_grid_beams"]:
+            skipped.append(f"{report['off_grid_beams']} beam line(s) off the grid or not straight along it")
+        self.chat.append({"role": "note", "text": "Read the existing GA. " + "; ".join(parts)
+                          + (f". Not read: {', '.join(skipped)}." if skipped else ".")
+                          + " Every member starts at the standard initial size; the Design step sets the real ones."})
+        return report
+
+    def create_new_ga(self) -> None:
+        self.mode, self.mode_chosen = "architecture", True
 
     def facts(self, plan: PlanView):
         if plan.id not in self._facts:
@@ -149,10 +192,44 @@ class Project:
         self.checkpoint()
         self.setup(keep={lv.ga.plan_id: lv.ga for lv in self.levels})
 
+    # --- the engineer's own grid lines -------------------------------------------------------------------------
+
+    def add_grid(self, orient: str, pos: float, label: Optional[str] = None) -> str:
+        """A new grid line at `pos` (mm; x for a vertical line, y for a horizontal one), kept with the project.
+        Beams and slabs it cuts through are split in two. Returns its label."""
+        from .roof import insert_line
+        if self.grid is None:
+            raise ValueError("There is no grid yet: choose the plans first.")
+        if orient not in ("V", "H"):
+            raise ValueError("A grid line is vertical (V) or horizontal (H).")
+        axes = self.grid.v if orient == "V" else self.grid.h
+        near = min(axes, key=lambda a: abs(a.pos - pos))
+        if abs(near.pos - pos) < 100:
+            raise ValueError(f"That is within 100 mm of grid line {near.label}.")
+        label = (label or "").strip() or None
+        if label is not None:
+            if len(label) > 6 or not label.replace("'", "").isalnum():
+                raise ValueError("A grid label is up to 6 letters or numbers, e.g. 3a or D1.")
+            if any(a.label.lower() == label.lower() for a in self.grid.v + self.grid.h):
+                raise ValueError(f"There is already a grid line {label}.")
+        k = insert_line(self, orient, pos, label)
+        return axes[k].label
+
+    def remove_grid(self, label: str) -> None:
+        """Take away a grid line that was added in Studio. Refused while a column stands on it; beams along it
+        go, and beams and slabs it had split are joined up again."""
+        from .roof import remove_line
+        extra = next((ax for ax in self.extra_axes if ax["label"] == label), None)
+        if extra is None:
+            raise ValueError(f"Grid line {label} is from the drawing; only lines added in Studio can be removed.")
+        remove_line(self, extra["orient"], label)
+
     # --- undo --------------------------------------------------------------------------------------------------
 
     def _state(self) -> str:
-        return json.dumps([lv.ga.to_dict() for lv in self.levels])
+        return json.dumps({"levels": [lv.ga.to_dict() for lv in self.levels],
+                           "grid": self.grid.to_dict() if self.grid is not None else None,
+                           "extra_axes": list(self.extra_axes)})
 
     def checkpoint(self) -> None:
         self.history.append(self._state())
@@ -161,7 +238,14 @@ class Project:
         self.updated = _now()
 
     def _restore(self, state: str) -> None:
-        by_plan = {d["plan_id"]: LevelGA.from_dict(d) for d in json.loads(state)}
+        data = json.loads(state)
+        if isinstance(data, dict):
+            if data.get("grid") is not None:
+                self.grid = Grid.from_dict(data["grid"])
+                self._facts = {}
+            self.extra_axes = list(data.get("extra_axes", []))
+            data = data["levels"]
+        by_plan = {d["plan_id"]: LevelGA.from_dict(d) for d in data}
         for lv in self.levels:
             if lv.ga.plan_id in by_plan:
                 lv.ga = by_plan[lv.ga.plan_id]
@@ -203,7 +287,8 @@ class Project:
             lv = self.levels[k]
             below = set(self.levels[k - 1].ga.columns) if k > 0 else None
             above_facts = self.facts(lv.above) if lv.above is not None else None
-            res = analyse_level(lv.ga, self.grid, self.facts(lv.plan), above_facts, below, loads_above, numbering)
+            below_beams = set(self.levels[k - 1].ga.beams) if k > 0 else None
+            res = analyse_level(lv.ga, self.grid, self.facts(lv.plan), above_facts, below, loads_above, numbering, below_beams)
             res["title"] = f"{lv.ga.name} framing"
             res["over"] = lv.plan.title
             res["ghost_columns"] = sorted(self.levels[k - 1].ga.columns) if k > 0 else []
@@ -223,6 +308,8 @@ class Project:
                         "above": lv.above.title if lv.above else None} for lv in self.levels],
             "chat": self.chat[-60:], "summary": self.summary, "can_undo": bool(self.history), "can_redo": bool(self.redo_stack),
             "has_ga": any(lv.ga.columns or lv.ga.beams or lv.ga.slabs for lv in self.levels),
+            "mode": self.mode, "ga_detected": self.detected if self.detected and not self.mode_chosen else None,
+            "extra_axes": self.extra_axes, "uses": loads_table(), "roof": self.roof, "roof_level": self.levels[-1].ga.plan_id if self.levels and self.levels[-1].ga.is_roof and self.mode != "ga" else None,
         }
 
     def plan_drawing(self, plan_id: str) -> dict:
@@ -248,7 +335,7 @@ class Project:
         if with_ga and lv is not None:
             k = self.levels.index(lv)
             ga = self.analysis()[k]
-            title = f"{ga['title']} over {plan.title}"
+            title = f"{ga['title']} (from the {plan.title.lower()})" if self.mode == "ga" else f"{ga['title']} over {plan.title}"
             if k > 0:
                 ghosts = [self.grid.node(*self.grid.parse(r)) for r in self.levels[k - 1].ga.columns if self.grid.parse(r)]
         return render_plan(self.sheet, plan, self.grid, ga=ga, long_side=long_side, title=title, ghost_columns=ghosts,
@@ -264,7 +351,9 @@ class Project:
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {"format": FORMAT, "drawing": str(self.sheet.source), "saved": _now(),
                 "plans": [{"id": v.id, "title": v.title, "include": v.include, "order": v.order} for v in self.sheet.views],
-                "levels": [lv.ga.to_dict() for lv in self.levels], "chat": self.chat, "summary": self.summary}
+                "levels": [lv.ga.to_dict() for lv in self.levels], "chat": self.chat, "summary": self.summary,
+                "design_basis": self.basis, "info": self.info, "decisions": self.decisions, "mode": self.mode, "mode_chosen": self.mode_chosen, "roof": self.roof,
+                "extra_axes": self.extra_axes}
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
         tmp.replace(path)
@@ -283,6 +372,10 @@ class Project:
         return project
 
     def _load(self, data: dict) -> None:
+        self.mode = data.get("mode", "architecture")
+        self.extra_axes = list(data.get("extra_axes", []))
+        self.roof = data.get("roof", {}) or {}
+        self.mode_chosen = bool(data.get("mode_chosen", False)) or any(d.get("columns") for d in data.get("levels", []))
         by_title = {v.title: v for v in self.sheet.views}
         for p in data.get("plans", []):
             v = next((x for x in self.sheet.views if x.id == p["id"] and x.title == p["title"]), None) or by_title.get(p["title"])
@@ -294,6 +387,9 @@ class Project:
         self.setup(keep=keep)
         self.chat = data.get("chat", [])
         self.summary = data.get("summary", "")
+        self.basis = data.get("design_basis", {}) or {}
+        self.info = data.get("info", {}) or {}
+        self.decisions = data.get("decisions", {}) or {}
 
 
 def _now() -> str:

@@ -79,26 +79,83 @@ oracle/studio/
   raster.py        PNG of a plan (with or without the GA) for Claude and for export
   export.py        layered DXF of every framing level with a schedule
   settings.py      save the API key to .env after checking it
+  roof.py          roof framing: perimeter beams, water-flow zones, supports across the flow, gap beams
+  ga_import.py     read a GA drawing that already exists into the GA model
+  staad.py         design basis, STAAD.Pro model writer, headless engine run, report parser
+  bs8110.py        BS 8110 beam and column design, Table 3.15 slab loads
+  design.py        analyse (STAAD) and design (BS 8110) the whole GA; results in projects/<drawing>.design.json
+  detailing/       the five detail drawings (see below)
   prompts/ga_engineer.md   the engineering guidance Claude follows (editable by an office)
-  web/             index.html, style.css, app.js: the interface (no build step)
+  skills/          the detailing rules, one skill per drawing, in plain English
+  web/             index.html, style.css, app.js, design.js, details.js, tour.js: the interface (no build step)
 oracle/ingestion/render.py   one ezdxf read -> DrawingDocument + visible linework (blocks expanded)
 ```
 
 Projects are saved to `projects/<drawing>.studio.json` (gitignored) after every change and restored when
 the same drawing is opened again.
 
+## The STAAD model
+
+`staad.build_model` writes a 3D model of the GA with the following features:
+- **Slabs as plates.** Each slab bay is meshed into shells of 1 m or less, which share nodes with the beams. The beams are split at the mesh nodes, and the design stitches the pieces back into one profile per beam.
+- **Plate loads.** Each plate carries its own weight, finishes and partitions (dead), and its panel's imposed load (by use, `loads.py`, BS 6399-1 Table 1), as element pressures. SELFWEIGHT is listed for the members only.
+- **Load cases and combinations:**
+  - 1: dead;
+  - 2: imposed on the plates;
+  - 3: imposed on members (the roof);
+  - 10+p: the plate dead load that arrangement p leaves unloaded;
+  - 20+p: the imposed load of the bays arrangement p loads.
+- **Combination 100** is 1.4·1 + 1.6·2 + 1.6·3. **Combination 100+p** is 1.4·1 − 0.4·(10+p) + 1.6·(20+p) + 1.6·3: the loaded bays at 1.4Gk + 1.6Qk and the others at 1.0Gk (BS 8110 cl 3.2.1.2.2).
+- **Results.** The report prints member forces, section forces and plate moments (PRINT ELEMENT STRESSES) for every combination. `design.design_all` designs from the envelope, and `design.slab_moments` turns the plate moments into Wood-Armer design moments per panel.
+- **Pinned foundations.**
+- **Beam ends.** The moment (MZ) is released at every discontinuous beam end, where no beam carries on along the grid line. Beams are continuous over interior supports.
+- **Columns.** Sections are (along x, along y), with YD as the x dimension for a vertical member. MEMBER OFFSETS model columns that stand off the grid to be flush with the walls (`ga.column_offset`). In design, the ground-storey effective height uses β = 0.95 (pinned foot, Table 3.19).
+- **Roofs without a slab** keep the load-line / Table 3.15 loading on the roof beams.
+
+Sizes follow `bs8110.beam_sizes` and `bs8110.column_sizes` (the office's standard sections). Hand-set sizes are checked against them by `server.check_size`.
+
+## Detail drawings
+
+`oracle/studio/detailing/` turns the GA and its BS 8110 design into five working drawings, in the order a
+detailer works. `run.py` orchestrates them and writes the DXFs, BBS CSVs, a manifest and a ZIP to
+`projects/details/<drawing>/`. It refuses to run when the GA has changed since the design.
+
+| Module | Drawing | Skill (the rules it follows) |
+| --- | --- | --- |
+| `foundation.py` | S-101 pad footings: designed from the reactions, grouped into types by size | `skills/foundation-detailing` |
+| `beam.py` | S-201 continuous beams: elevations and sections; identical runs drawn once | `skills/beam-detailing` |
+| `column.py` | S-301 column types (same sections storey by storey, governing bars and links) | `skills/column-detailing` |
+| `slab.py` | S-401 slabs: Table 3.14 / 3.12 design, bottom and top plans, typical details, schedule | `skills/slab-detailing` |
+| `stair.py` | S-501 dog-leg staircases: layout, section 3.10 design, plan and flight sections | `skills/staircase-detailing` |
+
+These modules share some common pieces:
+- `rules.py`: Table 3.27 anchorage and laps, BS 8666 shapes and cutting lengths, bar marks and callouts.
+- `sheet.py`: A1 sheets, views at their own scales, layers, and the title block and notes.
+- `bbs.py`: the bar bending schedule, drawn and as CSV.
+- `preview.py`: sheet PNGs for the Details step, rendered on demand.
+
+A skill and its module must agree. Change the rule in the skill, then the code.
+
 ## Tests
 
 `tests/test_studio.py` covers the GA rules on hand-built grids (unit), and the whole pipeline on a
 synthetic two-storey DXF built in memory, the AI layer with a fake Claude client, and the web API through
-FastAPI's `TestClient` (integration). No API key, network or ODA converter is needed.
+FastAPI's `TestClient` (integration). No API key, network or ODA converter is needed. `test_studio_design.py` covers the
+BS 8110 design and the STAAD model and report parser, and `test_studio_roof.py` and `test_studio_existing_ga.py`
+cover the roof framing and GA import. `test_studio_detailing.py` covers the detailing rules, the pad, slab and
+stair designs against hand calculations, and all five drawings built from a real STAAD report.
 
 ## Limits
 
 - Orthogonal grids only. Skewed or radial grid lines are reported and ignored.
 - Columns sit on grid intersections and beams on grid lines. Off-grid members, cantilevers and transfer
   structures are reported, not modelled.
-- Sizes are preliminary and are labelled so everywhere. There is no analysis or design in Studio. The
-  classic wizard still does both, with Claude-written member design that no calculation checks.
+- The analysis covers dead and imposed load. It has no pattern loading and no wind yet.
+- Detailing assumes the following:
+  - pad footings, not combined footings or rafts (combined footings are flagged);
+  - dog-leg stairs that fit the stair zone;
+  - slabs supported on beams, with no flat slabs.
+
+  An engineer checks every drawing before issue.
 - View segmentation comes from the Phase 3 interpretation layer. On a sparse or unusual sheet the engineer
   may need to tick the right plan by hand on the Plans step.
