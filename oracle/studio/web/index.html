@@ -21,6 +21,7 @@
   </nav>
   <div class="top-right">
     <span class="file" id="fileName"></span>
+    <button class="icon-btn help-btn" id="helpBtn" title="How to use Studio (?)" aria-label="How to use Studio">?</button>
     <button class="icon-btn" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
     <button class="icon-btn" id="redoBtn" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
     <span class="saved" id="savedState"></span>
@@ -177,7 +178,25 @@
     </div>
   </div>
   <div class="toasts" id="toasts"></div>
+  <div class="tour" id="tour" hidden role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+    <div class="tour-card">
+      <button class="icon-btn tour-x" id="tourClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div class="tour-art" id="tourArt"></div>
+      <div class="tour-text">
+        <div class="tour-count" id="tourCount"></div>
+        <h2 id="tourTitle"></h2>
+        <div class="tour-body" id="tourBody"></div>
+        <div class="tour-foot">
+          <div class="tour-dots" id="tourDots"></div>
+          <button class="btn link" id="tourSkip">Skip</button>
+          <button class="btn" id="tourBack">Back</button>
+          <button class="btn primary" id="tourNext">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </main>
 <script src="/web/app.js"></script>
+<script src="/web/tour.js"></script>
 </body>
 </html>

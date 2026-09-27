@@ -1147,6 +1147,7 @@ function bind() {
   bindEmpty();
   bindCanvas();
   window.addEventListener("keydown", (e) => {
+    if (window.tourOpen && window.tourOpen()) return;
     const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undoRedo(e.shiftKey ? "redo" : "undo"); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); undoRedo("redo"); return; }

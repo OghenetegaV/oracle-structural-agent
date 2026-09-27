@@ -16,6 +16,8 @@ Oracle Studio turns an architect's DWG or DXF into a structural **General Arrang
 
 Double-click **`Launch Oracle.bat`**. A small black window opens (keep it open while you work; close it to stop Studio), and Studio opens in your web browser. Everything runs on your computer. The only thing sent over the internet is what Claude is asked, when you ask it.
 
+The first time, a short animated tour shows how Studio works. Reopen it any time with the **?** button at the top right (or the **?** key).
+
 The first time, the home screen shows **Connect Claude**. Paste your API key and press Connect. Studio checks it with Anthropic, then saves it in the `.env` file in the Oracle folder.
 
 ## The four steps

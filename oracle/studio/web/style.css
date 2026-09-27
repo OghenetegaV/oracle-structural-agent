@@ -329,6 +329,86 @@ table.sched tr.sel { background: #fff4dd; }
 .link-list { display: grid; gap: 6px; margin-top: auto; }
 .note { margin-top: 22px; color: var(--muted); font-size: 13px; }
 
+/* --- how-to-use tour --- */
+.help-btn { font-weight: 800; font-size: 15px; color: var(--accent); border-color: var(--line); }
+.tour { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: rgba(20, 24, 33, .45); backdrop-filter: blur(3px); padding: 16px; }
+.tour[hidden] { display: none; }
+.tour-card { position: relative; width: min(860px, 100%); display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); border-radius: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); overflow: hidden; animation: rise .25s ease-out; }
+.tour-art { background: linear-gradient(160deg, #eef3ff, #f6f1ff); display: grid; place-items: center; padding: 22px; min-height: 340px; }
+.tour-art svg { width: 100%; max-width: 380px; overflow: visible; }
+.tour-text { padding: 26px 26px 20px; display: flex; flex-direction: column; min-height: 340px; }
+.tour-count { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: .04em; text-transform: uppercase; }
+.tour-text h2 { font-size: 21px; margin: 6px 0 10px; }
+.tour-body { color: var(--ink-2); flex: 1; }
+.tour-body p { margin: 0 0 10px; }
+.tour-body ul { margin: 0 0 10px; padding-left: 18px; }
+.tour-body li { margin-bottom: 4px; }
+.t-pill { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--ok-bg); color: var(--ok); }
+.t-quote { background: var(--accent-2); color: var(--accent-ink); border-radius: 10px; padding: 8px 12px; font-weight: 600; }
+.t-note { font-size: 12.5px; color: var(--muted); }
+.t-keys { display: grid; gap: 6px; font-size: 13px; }
+kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; background: #fff; font: 700 12px var(--font); color: var(--ink); }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.tour-dots { display: flex; gap: 6px; margin-right: auto; }
+.tour-dots button { width: 8px; height: 8px; border-radius: 99px; border: 0; padding: 0; background: var(--line-2); cursor: pointer; transition: width .2s, background .2s; }
+.tour-dots button.on { width: 22px; background: var(--accent); }
+.tour-x { position: absolute; top: 10px; right: 10px; z-index: 1; }
+@media (max-width: 720px) { .tour-card { grid-template-columns: 1fr; } .tour-art { min-height: 180px; } .tour-text { min-height: 0; } }
+
+/* the tour's little drawings */
+.tour-art svg text { font-family: var(--font); stroke: none; }
+.t-wall { fill: none; stroke: #2b2f36; stroke-width: 3; }
+.t-room { fill: #8a909b; font-size: 11px; text-anchor: middle; }
+.t-grid { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 6 3 1.5 3; }
+.t-col { fill: var(--col); }
+.t-beam { stroke: var(--beam); stroke-width: 4; stroke-linecap: round; }
+.t-drop { fill: #fff; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 7 5; }
+.t-caption { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
+.t-file rect { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.t-file path { fill: none; stroke: var(--accent); stroke-width: 2; }
+.t-file text { fill: var(--accent); font-size: 11px; font-weight: 800; }
+.t-tick { fill: none; stroke: var(--ok); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.t-view { fill: #fff; stroke: #aab1bd; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.t-spark path { fill: #7c5cff; }
+.t-ring { fill: none; stroke: var(--accent); stroke-width: 2; }
+.t-cursor path { fill: #1d2230; stroke: #fff; stroke-width: 1.2; }
+.t-me { fill: var(--accent); } .t-me-t { fill: #fff; font-size: 11.5px; font-weight: 600; }
+.t-ai { fill: #fff; stroke: var(--line-2); } .t-ai-t { fill: var(--ink-2); font-size: 11px; }
+.t-dim { fill: none; stroke: #5b6472; stroke-width: 1; } .t-dimt { fill: #3f4652; font-size: 10px; font-weight: 700; }
+.t-pin { fill: #e08a00; stroke: #fff; stroke-width: 2; } .t-pint { fill: #fff; font-size: 10px; font-weight: 800; }
+.t-measure { stroke: #7c3aed; stroke-width: 2.5; }
+.t-mlabel { fill: #1d2230; } .t-mlabel-t { fill: #fff; font-size: 11px; font-weight: 700; }
+.t-card rect { fill: #fff; stroke: var(--line-2); stroke-width: 1.5; } .t-card text { fill: var(--accent); font-size: 15px; font-weight: 800; }
+
+/* the loops: every animation runs on the same 6 s cycle so a step reads as one little film */
+.t-draw { stroke-dasharray: 400; stroke-dashoffset: 400; animation: t-draw 6s var(--d, 0s) infinite both; }
+.t-grid.t-draw { stroke-dasharray: 6 3 1.5 3; stroke-dashoffset: 0; animation-name: t-gridin; }
+@keyframes t-gridin { 0% { opacity: 0; } 12%, 88% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes t-draw { 0% { stroke-dashoffset: 400; opacity: 1; } 18%, 88% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.t-pop { transform-box: fill-box; transform-origin: center; animation: t-pop 6s var(--d, 0s) infinite both; }
+@keyframes t-pop { 0% { opacity: 0; transform: scale(.2); } 5% { opacity: 1; transform: scale(1.3); } 9%, 86% { opacity: 1; transform: scale(1); } 96%, 100% { opacity: 0; transform: scale(1); } }
+.t-still { opacity: 1; }
+.t-fade { animation: t-fade 6s infinite both; }
+@keyframes t-fade { 0%, 25% { opacity: 1; } 35%, 100% { opacity: 0; } }
+.t-file { animation: t-file 6s infinite both; }
+@keyframes t-file { 0% { transform: translateY(-20px); opacity: 0; } 10% { opacity: 1; } 25%, 88% { transform: translateY(45px); opacity: 1; } 100% { transform: translateY(45px); opacity: 0; } }
+.t-pick { animation: t-pick 6s var(--d, 0s) infinite both; }
+@keyframes t-pick { 0% { fill: #fff; stroke: #aab1bd; } 8%, 88% { fill: #e8efff; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: none; } 100% { fill: #fff; stroke: #aab1bd; } }
+.t-pickt { animation: t-pickt 6s var(--d, 0s) infinite both; }
+@keyframes t-pickt { 0% { fill: var(--ink-2); } 8%, 88% { fill: var(--accent-ink); } 100% { fill: var(--ink-2); } }
+.t-spark { transform-box: fill-box; transform-origin: center; animation: t-spin 3s linear infinite; }
+@keyframes t-spin { to { transform: rotate(360deg); } }
+.t-cursor { animation: t-cursor 6s infinite both; }
+@keyframes t-cursor { 0% { transform: translate(250px, 180px); } 22%, 30% { transform: translate(160px, 100px); } 36%, 100% { transform: translate(172px, 112px); } }
+.t-ring { transform-box: fill-box; transform-origin: center; animation: t-ring 6s infinite both; }
+@keyframes t-ring { 0%, 24% { opacity: 0; transform: scale(.5); } 27% { opacity: 1; transform: scale(1); } 40%, 100% { opacity: 0; transform: scale(3); } }
+.t-pin { transform-box: fill-box; transform-origin: center; animation: t-pulse 1.6s ease-in-out infinite; }
+@keyframes t-pulse { 50% { transform: scale(1.25); } }
+@media (prefers-reduced-motion: reduce) {
+  .tour-art * { animation: none !important; opacity: 1 !important; stroke-dashoffset: 0 !important; transform: none !important; }
+  .t-fade, .t-cursor, .t-ring { display: none; }
+}
+
 /* --- busy & toasts --- */
 .busy { position: fixed; inset: 56px 0 0; z-index: 20; display: grid; place-items: center; background: rgba(243, 244, 247, .75); backdrop-filter: blur(2px); }
 .busy[hidden] { display: none; }
