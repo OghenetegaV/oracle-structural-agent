@@ -94,6 +94,30 @@ def shape_length(code: str, dia: float, A: float = 0, B: float = 0, C: float = 0
     return up25(L)
 
 
+MAX_BAR = 11500             # the office's longest bar (mm): longer runs are broken into lengths and lapped
+
+
+def lapped_lengths(a: float, b: float, dia: float, fcu: float, max_len: float = MAX_BAR, extra: float = 0.0) -> list:
+    """A run of bar from a to b (mm along it) broken into lengths no longer than `max_len`, lapped a full tension
+    lap (Table 3.27) at each joint: [(start, end), ...]. `extra` is length the bar also has in bends (legs), which
+    counts against the first and last lengths. One length when the run fits."""
+    if (b - a) + extra <= max_len:
+        return [(a, b)]
+    lp = lap(dia, fcu)
+    n = math.ceil((b - a + extra - lp) / (max_len - lp))
+    while True:
+        piece = (b - a + (n - 1) * lp) / n
+        if piece + extra <= max_len or n > 50:
+            break
+        n += 1
+    out, at = [], a
+    for i in range(n):
+        end = b if i == n - 1 else at + piece
+        out.append((at, end))
+        at = end - lp
+    return out
+
+
 def designation(dia: float, kind: str = "Y") -> str:
     return f"{kind}{int(dia)}"
 

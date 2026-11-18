@@ -201,6 +201,127 @@ def _labels_for(axes: list, orient: str, texts: list) -> list:
     return labels
 
 
+def _bubbles(sheet: Sheet, plan: PlanView) -> list:
+    """The grid bubbles on the grid layers, drawn as circles or as bubble blocks (about as wide as tall):
+    (cx, cy, r), plan-local mm."""
+    out = []
+    for e in sheet.entities_in(plan, {"grid", "grid_label"}):
+        if e.kind not in ("CIRCLE", "INSERT"):
+            continue
+        (x0, y0), (x1, y1) = sheet.to_local(plan, e.box[0], e.box[1]), sheet.to_local(plan, e.box[2], e.box[3])
+        w, h = abs(x1 - x0), abs(y1 - y0)
+        if e.kind == "INSERT" and not (h and 0.7 <= w / h <= 1.4):
+            continue
+        r = w / 2
+        if 50.0 <= r <= 2500.0:
+            out.append(((x0 + x1) / 2, (y0 + y1) / 2, r))
+    return out
+
+
+def _text_centres(tx: float, ty: float, t: str, th: float) -> tuple:
+    """Where a text's middle may be: at its insertion point (centred text), or half its width and height on from
+    it (text set from its left end, the usual TEXT default). Backticks and primes are narrow."""
+    w = th * sum(0.3 if ch in "`'´’" else 0.75 for ch in t)
+    return (tx, ty), (tx + w / 2, ty + th / 2)
+
+
+def _labels_by_bubble(axes: list, orient: str, texts: list, bubbles: list, disagree: Optional[list] = None) -> Optional[list]:
+    """The label of each axis read through its bubbles: every text belongs to the one circle it sits in, every
+    circle to the one axis it ends. None when the bubbles are not circles (then the looser reading is used)."""
+    if len(bubbles) < 4:
+        return None
+    pairs = []
+    for k, (tx, ty, t, th) in enumerate(texts):
+        for m, (cx, cy, r) in enumerate(bubbles):
+            d = min(((px - cx) ** 2 + (py - cy) ** 2) ** 0.5 for px, py in _text_centres(tx, ty, t, th))
+            if d <= r * 1.1:
+                pairs.append((d, k, m))
+    text_of: dict = {}
+    used: set = set()
+    for d, k, m in sorted(pairs):
+        if k in used or m in text_of:
+            continue
+        used.add(k)
+        text_of[m] = texts[k][2]
+    # the bubbles past each end of this family of lines form a row; a row is matched to the lines in order
+    # (drafters nudge bubbles off their lines, sometimes by a few hundred mm, and leave the odd bubble with
+    # no line), so the nearest line is not always the right one
+    lo_med = sorted(a[1] for a in axes)[len(axes) // 2]
+    hi_med = sorted(a[2] for a in axes)[len(axes) // 2]
+    rows: dict = {"lo": [], "hi": []}
+    for m, (cx, cy, r) in enumerate(bubbles):
+        if m not in text_of:
+            continue
+        across, along = (cx, cy) if orient == "V" else (cy, cx)
+        if along > hi_med - r:
+            rows["hi"].append((across, m))
+        elif along < lo_med + r:
+            rows["lo"].append((across, m))
+    votes = [Counter() for _ in axes]
+    for row in (rows["hi"], rows["lo"]):                     # top (or right) first: it wins a disagreement
+        for n, m in _match_in_order(sorted(row), [a[0] for a in axes]):
+            votes[n][text_of[m]] += 1
+    if not any(votes):
+        return None
+    if disagree is not None:
+        disagree.extend(tuple(v) for v in votes if len(v) > 1)
+    return [v.most_common(1)[0][0] if v else None for v in votes]
+
+
+def _match_in_order(row: list, positions: list, skip: float = 480.0, reach: float = 900.0) -> list:
+    """Bubbles (sorted (across, id)) matched to axis positions (sorted) keeping their order, each at most once,
+    so that the total offset plus a penalty for every bubble or line left unmatched is least. [(axis, id)]"""
+    n, k = len(row), len(positions)
+    INF = float("inf")
+    cost = [[INF] * (k + 1) for _ in range(n + 1)]
+    step = [[None] * (k + 1) for _ in range(n + 1)]
+    cost[0][0] = 0.0
+    for i in range(n + 1):
+        for j in range(k + 1):
+            c = cost[i][j]
+            if c == INF:
+                continue
+            if i < n and c + skip < cost[i + 1][j]:
+                cost[i + 1][j], step[i + 1][j] = c + skip, "b"
+            if j < k and c + skip < cost[i][j + 1]:
+                cost[i][j + 1], step[i][j + 1] = c + skip, "a"
+            if i < n and j < k:
+                d = abs(row[i][0] - positions[j])
+                if d <= reach and c + d < cost[i + 1][j + 1]:
+                    cost[i + 1][j + 1], step[i + 1][j + 1] = c + d, "m"
+    out, i, j = [], n, k
+    while i or j:
+        s = step[i][j]
+        if s == "m":
+            out.append((j - 1, row[i - 1][1]))
+            i, j = i - 1, j - 1
+        elif s == "b":
+            i -= 1
+        else:
+            j -= 1
+    return out
+
+
+TWIN_MM = 150.0                 # two bubbled grid lines closer than this are one line drawn twice
+
+
+def _one_of_twins(items: list) -> tuple:
+    """[((pos, lo, hi), label)] with lines closer than TWIN_MM made one (the longer line keeps its label).
+    Returns (items, [(kept label, dropped label, gap)])."""
+    out, twins = [], []
+    for a, lab in items:
+        if out and a[0] - out[-1][0][0] < TWIN_MM:
+            b, blab = out[-1]
+            # the labelled line wins (a line kept for its beams has none), then the longer one
+            mine_wins = (lab is not None, a[2] - a[1]) > (blab is not None, b[2] - b[1])
+            keep, gone = ((a, lab), blab) if mine_wins else ((b, blab), lab)
+            out[-1] = keep
+            twins.append((keep[1], gone, a[0] - b[0]))
+            continue
+        out.append((a, lab))
+    return out, twins
+
+
 def _drop_stray(axes: list, labels: list) -> tuple:
     """Lines within 600 mm of each other are one axis: an unlabelled one next to a labelled one is a
     construction or duplicate line and goes; two unlabelled ones become one line between them."""
@@ -229,10 +350,15 @@ def _fill_labels(labels: list, orient: str) -> tuple:
         n = len(labels)
         return ([str(k + 1) for k in range(n)] if orient == "V" else list(reversed(_letters(n)))), n
     seen: Counter = Counter()
+    taken = {lab for lab in labels if lab}
     out, made = [], 0
     for k, lab in enumerate(labels, start=1):
         if not lab:
-            lab, made = f"{orient}{k}", made + 1
+            prev = out[-1].rstrip("'") if out else None
+            # an unbubbled line between labelled ones is named from the line before it: 2a, 2b...
+            lab = next((f"{prev}{s}" for s in "abcdefgh" if prev and f"{prev}{s}" not in taken), None) or f"{orient}{k}"
+            taken.add(lab)
+            made += 1
         seen[lab] += 1
         out.append(lab if seen[lab] == 1 else lab + "'" * (seen[lab] - 1))
     return out, made
@@ -245,8 +371,33 @@ def extract_grid(sheet: Sheet, plan: PlanView) -> Grid:
     v, h = _merge(vert, MERGE_MM), _merge(hor, MERGE_MM)
     if len(v) >= 2 and len(h) >= 2:
         texts = _label_texts(sheet, plan)
-        v, vraw = _drop_stray(v, _labels_for(v, "V", texts))
-        h, hraw = _drop_stray(h, _labels_for(h, "H", texts))
+        bubbles = _bubbles(sheet, plan)
+        disagree: list = []
+        by_v = _labels_by_bubble(v, "V", texts, bubbles, disagree)
+        by_h = _labels_by_bubble(h, "H", texts, bubbles, disagree)
+        dropped = 0
+        if by_v is not None and by_h is not None:
+            # a bubbled grid: a line without a bubble is a construction or duplicate line, not a grid line, unless
+            # beams or columns are drawn along it (then it is structure the drafter did not bubble)
+            vb, hb = _orthogonal(_segments(sheet, plan, {"beam", "column"}), 1000.0)
+
+            def carries(a, members) -> bool:
+                return sum(min(hi, a[2]) - max(lo, a[1]) for pos, lo, hi, _l in members
+                           if abs(pos - a[0]) <= 200 and hi > a[1] and lo < a[2]) >= 1500
+
+            def keep(axes, labels, members):
+                if sum(map(bool, labels)) < 2:
+                    return list(zip(axes, labels))
+                return [(a, lab) for a, lab in zip(axes, labels) if lab or carries(a, members)]
+            keep_v, keep_h = keep(v, by_v, vb), keep(h, by_h, hb)
+            dropped = len(v) + len(h) - len(keep_v) - len(keep_h)
+            keep_v, twins_v = _one_of_twins(keep_v)
+            keep_h, twins_h = _one_of_twins(keep_h)
+            v, vraw = [a for a, _ in keep_v], [lab for _, lab in keep_v]
+            h, hraw = [a for a, _ in keep_h], [lab for _, lab in keep_h]
+        else:
+            v, vraw = _drop_stray(v, _labels_for(v, "V", texts))
+            h, hraw = _drop_stray(h, _labels_for(h, "H", texts))
         vl, vmade = _fill_labels(vraw, "V")
         hl, hmade = _fill_labels(hraw, "H")
         grid = Grid([Axis(l, "V", p, lo, hi) for (p, lo, hi), l in zip(v, vl)],
@@ -254,6 +405,14 @@ def extract_grid(sheet: Sheet, plan: PlanView) -> Grid:
         grid.alpha_first = "H" if (sum(map(_alpha, hl)) >= sum(map(_alpha, vl))) else "V"
         if skewed > 2:
             grid.notes.append(f"{skewed} grid line(s) are not horizontal or vertical and were ignored.")
+        if dropped:
+            grid.notes.append(f"{dropped} line(s) on the grid layer have no bubble and were left out as construction lines.")
+        for kept, gone, gap in (twins_v + twins_h) if by_v is not None and by_h is not None else []:
+            what = f"Grid lines {gone} and {kept} are" if gone else f"Grid line {kept} and an unlabelled line beside it are"
+            grid.notes.append(f"{what} only {gap:.0f} mm apart: taken as one line, {kept}.")
+        if disagree:
+            grid.notes.append("The bubbles at the two ends of " + ", ".join(" / ".join(pair) for pair in disagree)
+                              + " disagree; the first (top or right) was used. Rename the line in the Grid tool if not.")
         if vmade == len(vl) and hmade == len(hl):
             grid.notes.append("The grid bubbles have no readable labels, so the grid was named 1, 2, 3... and A, B, C...")
         elif vmade + hmade:

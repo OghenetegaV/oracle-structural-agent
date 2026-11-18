@@ -7,6 +7,8 @@
 const DT = { state: null, key: null, sheet: 1, running: false, progress: null };
 
 const DT_ABOUT = {
+  starter: "The starter pages: the drawing list (every drawing in the set with its sheets) and the office's general note, exactly as the office writes it.",
+  ga: "The general arrangement of every framing level, a sheet each: grid, columns by type, beams by their detail-drawing names, slab panels with their spans and thickness, stairs.",
   foundations: "Pad footings designed from STAAD's reactions and the soil's bearing pressure, grouped into types: layout, type details and schedule.",
   columns: "Column types from footing to roof: elevations with kickers, laps and link zones, and a section of every storey.",
   beams: "Every continuous beam in elevation with its support bars, hangers, bottom bars and link zones, and its sections. Identical beams are drawn once.",
@@ -31,8 +33,9 @@ async function renderDrawings() {
   drawDrawings();
 }
 
-/* The title block of every sheet: what the engineer fills in here. Logos and the project code stay empty. */
-const TB_FIELDS = [["title", "Project title", "text"], ["location", "Location", "text"],
+/* The title block of every sheet: what the engineer fills in here. The logos stay empty boxes; the project code is
+   empty unless given. Edits go straight into the drawings already made (their title blocks are rewritten). */
+const TB_FIELDS = [["title", "Project title", "text"], ["location", "Location", "text"], ["project_code", "Project code", "text"],
   ["drawn_by", "Drawn by", "text"], ["drawn_date", "Date", "date"], ["checked_by", "Checked by", "text"], ["checked_date", "Date", "date"],
   ["approved_by", "Approved by", "text"], ["approved_date", "Date", "date"]];
 const toIso = (v) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -40,23 +43,34 @@ const fromIso = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); re
 
 function titleBlockCard() {
   const info = (DT.info && DT.info.info) || {};
-  const open = DT.tbOpen ?? !info.title;
+  const open = DT.tbOpen ?? true;
   const field = ([k, label, type]) => `<label class="tb-f ${type === "date" ? "tb-date" : ""}"><span>${label}</span>
     <input data-tb="${k}" type="${type}" value="${esc(type === "date" ? toIso(info[k]) : info[k] || "")}" ${k === "title" ? `placeholder="${esc((DT.info && DT.info.default_title) || "")}"` : ""}></label>`;
   return `<details class="card tb-card" ${open ? "open" : ""}><summary><b>Title block</b>
       <span class="muted small">${info.title ? esc(info.title) + (info.location ? ", " + esc(info.location) : "") : "Project title, location, and who drew, checked and approved the drawings"}</span></summary>
-    <div class="tb-grid">${field(TB_FIELDS[0])}${field(TB_FIELDS[1])}
-      <div class="tb-row">${field(TB_FIELDS[2])}${field(TB_FIELDS[3])}</div>
-      <div class="tb-row">${field(TB_FIELDS[4])}${field(TB_FIELDS[5])}</div>
-      <div class="tb-row">${field(TB_FIELDS[6])}${field(TB_FIELDS[7])}</div></div>
-    <p class="muted small" style="margin:8px 0 0">The company logo, client logo and project code boxes are left empty on every sheet for you to fill in. <span id="tbSaved"></span></p></details>`;
+    <div class="tb-grid">${field(TB_FIELDS[0])}
+      <div class="tb-row">${field(TB_FIELDS[1])}${field(TB_FIELDS[2])}</div>
+      <div class="tb-row">${field(TB_FIELDS[3])}${field(TB_FIELDS[4])}</div>
+      <div class="tb-row">${field(TB_FIELDS[5])}${field(TB_FIELDS[6])}</div>
+      <div class="tb-row">${field(TB_FIELDS[7])}${field(TB_FIELDS[8])}</div></div>
+    <p class="muted small" style="margin:8px 0 0">Changes go straight into every sheet of the drawings already made; nothing is redesigned. The company and client logo boxes are left empty for you. <span id="tbSaved"></span></p></details>`;
 }
 
 async function saveTitleBlock() {
   const body = {};
   $$("[data-tb]").forEach((i) => { body[i.dataset.tb] = i.type === "date" ? fromIso(i.value) : i.value; });
-  try { DT.info = { ...DT.info, ...(await api("PUT", "/api/project/info", body)) }; $("#tbSaved").textContent = "Saved. Remake the drawings to use it."; }
-  catch (e) { toast(e.message, true); }
+  const said = $("#tbSaved");
+  if (said) said.textContent = "Saving…";
+  try {
+    const r = await api("PUT", "/api/project/info", body);
+    DT.info = { ...DT.info, info: r.info };
+    const el = $("#tbSaved");
+    if (el) el.textContent = r.applied ? "Saved, and put into the drawings' title blocks." : "Saved. It goes on every sheet when the drawings are made.";
+    if (r.applied && DT.state && DT.state.manifest) {        // the sheet on screen shows the new title block
+      const img = $("#dtImg");
+      if (img) img.src = `/api/details/sheet/${DT.key}/${DT.sheet}?t=${Date.now()}`;
+    }
+  } catch (e) { toast(e.message, true); }
 }
 
 function drawingsChecklist(j) {
@@ -73,14 +87,15 @@ function drawDrawings() {
   const stale = st.stale;
   let h = `<div class="drawings-main"><div class="design-head">
       <div><h1>Detail drawings</h1>
-        <p class="muted">Five drawings to BS 8110, BS 8666 and the Standard Method of Detailing, each with its bar bending schedule. Every bar is scheduled; every sheet has its notes and title block.</p></div>
+        <p class="muted">The drawing set on the office's A3 sheet: the drawing list and general note, the general arrangement of every level, and the five detail drawings to BS 8110, BS 8666 and the Standard Method of Detailing, each with its bar bending schedule. Every sheet is a layout in the DXF, with a viewport onto the full-size drawing.</p></div>
       <div class="row-btns">
         <button class="btn primary" id="dtRun" ${stale || DT.running ? "disabled" : ""}>${m ? "Remake the drawings" : "Make the detail drawings"}</button>
-        ${m ? `<a class="btn" href="/api/details/zip">Download all (ZIP)</a>` : ""}
+        ${m ? `<button class="btn" id="dtPrintSet" title="Plot every sheet of the set to PDF (A3) and print it">Print the set</button>
+          <a class="btn" href="/api/details/zip">Download all (ZIP)</a>` : ""}
       </div></div>`;
   h += titleBlockCard();
   if (stale) h += `<div class="card d-warn"><b>${esc(stale)}</b> <button class="btn small" onclick="setStep('design')">Go to Design</button></div>`;
-  if (DT.progress) h += drawingsChecklist(DT.progress);
+  if (DT.progress) h += `<div id="dtProgress">${drawingsChecklist(DT.progress)}</div>`;
   if (!m) {
     h += `<div class="card d-empty"><h2>No drawings yet</h2><p class="muted">Oracle designs the footings, slabs and stairs, and details every member from the Design step's results:
       foundations (S-101), beams (S-201), columns (S-301), slabs (S-401) and staircases (S-501). Press <b>Make the detail drawings</b>.</p></div></div>`;
@@ -94,7 +109,7 @@ function drawDrawings() {
   h += `<div class="dt-cards">${m.drawings.map((d) => `
       <button class="card dt-card ${d.key === DT.key ? "active" : ""}" data-key="${d.key}">
         <div class="k">${d.number}</div><div class="t">${esc(d.title)}</div>
-        <div class="s">${d.sheets} sheet${d.sheets === 1 ? "" : "s"} · ${d.bars} bar marks · ${(d.total_kg / 1000).toFixed(2)} t</div>
+        <div class="s">${d.sheets} sheet${d.sheets === 1 ? "" : "s"}${d.csv ? ` · ${d.bars} bar marks · ${(d.total_kg / 1000).toFixed(2)} t` : ""}</div>
         ${d.notes.length ? `<div class="n">${d.notes.length} note${d.notes.length === 1 ? "" : "s"} for the engineer</div>` : ""}
       </button>`).join("")}
       <div class="card dt-card total"><div class="k">All drawings</div><div class="t">${(m.total_kg / 1000).toFixed(2)} t of steel</div>
@@ -109,6 +124,8 @@ function drawDrawings() {
             <span>Sheet ${DT.sheet} of ${d.sheets}</span>
             <button class="btn small" id="dtNext" ${DT.sheet >= d.sheets ? "disabled" : ""}>›</button></span>
           <a class="btn small" id="dtOpen" target="_blank" href="/api/details/sheet/${d.key}/${DT.sheet}">Open full size</a>
+          <button class="btn small" id="dtPrint" title="Plot this drawing to PDF (A3) and print it">Print</button>
+          <button class="btn small" id="dtPdf" title="Plot this drawing to PDF (A3) and open it">PDF</button>
         </div>
         <div class="dt-sheet" id="dtSheet"><div class="dt-loading"><div class="spinner"></div><span>Drawing sheet ${DT.sheet}… the first view of a sheet takes a few seconds</span></div>
           <img id="dtImg" alt="${esc(d.title)}, sheet ${DT.sheet}" hidden></div>
@@ -116,9 +133,9 @@ function drawDrawings() {
       <aside class="dt-side">
         <div class="card dt-info"><h3>${esc(d.title)}</h3><p class="muted small">${DT_ABOUT[d.key] || ""}</p>
           <div class="row-btns"><a class="btn primary small" href="/api/details/file/${encodeURIComponent(d.dxf)}">Download DXF</a>
-          <a class="btn small" href="/api/details/file/${encodeURIComponent(d.csv)}">Bar schedule (CSV)</a></div>
-          <table class="sched dt-mass"><thead><tr><th>Bar size</th><th>Mass</th></tr></thead><tbody>${massRows}
-            <tr class="tot"><td>Total</td><td>${d.total_kg.toLocaleString("en-GB")} kg</td></tr></tbody></table>
+          ${d.csv ? `<a class="btn small" href="/api/details/file/${encodeURIComponent(d.csv)}">Bar schedule (CSV)</a>` : ""}</div>
+          ${d.csv ? `<table class="sched dt-mass"><thead><tr><th>Bar size</th><th>Mass</th></tr></thead><tbody>${massRows}
+            <tr class="tot"><td>Total</td><td>${d.total_kg.toLocaleString("en-GB")} kg</td></tr></tbody></table>` : ""}
           ${drawingExtra(d)}</div>
         ${d.notes.length ? `<div class="card dt-notes"><h3>Notes for the engineer</h3><ul>${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
       </aside></div></div>`;
@@ -150,9 +167,16 @@ function drawingExtra(d) {
 function bindDrawings() {
   const tb = $(".tb-card");
   if (tb) tb.ontoggle = () => { DT.tbOpen = tb.open; };
-  $$("[data-tb]").forEach((i) => i.oninput = () => { clearTimeout(DT.tbTimer); DT.tbTimer = setTimeout(saveTitleBlock, 600); });
+  $$("[data-tb]").forEach((i) => {
+    i.oninput = () => { clearTimeout(DT.tbTimer); DT.tbTimer = setTimeout(saveTitleBlock, 900); };
+    i.onchange = () => { clearTimeout(DT.tbTimer); saveTitleBlock(); };
+  });
   const run = $("#dtRun");
   if (run) run.onclick = makeDrawings;
+  const ps = $("#dtPrintSet"), pr = $("#dtPrint"), pdf = $("#dtPdf");
+  if (ps) ps.onclick = () => plotAndPrint(null, true);
+  if (pr) pr.onclick = () => plotAndPrint(DT.key, true);
+  if (pdf) pdf.onclick = () => plotAndPrint(DT.key, false);
   $$(".dt-card[data-key]").forEach((b) => b.onclick = () => { DT.key = b.dataset.key; DT.sheet = 1; drawDrawings(); });
   const prev = $("#dtPrev"), next = $("#dtNext");
   if (prev) prev.onclick = () => { DT.sheet -= 1; drawDrawings(); };
@@ -165,7 +189,11 @@ async function makeDrawings() {
   DT.progress = { stage: DT.state.stages[0], elapsed: 0 };
   drawDrawings();
   try {
-    const r = await runJob(api("POST", "/api/details/run"), { overlay: false, onProgress: (j) => { DT.progress = j; drawDrawings(); } });
+    const r = await runJob(api("POST", "/api/details/run"), { overlay: false, onProgress: (j) => {
+      DT.progress = j;
+      const box = $("#dtProgress");
+      if (box) box.innerHTML = drawingsChecklist(j); else drawDrawings();
+    } });
     DT.state.manifest = r.manifest;
     DT.key = DT.key || r.manifest.drawings[0].key;
     DT.sheet = 1;
@@ -175,6 +203,47 @@ async function makeDrawings() {
   } finally {
     DT.running = false;
     DT.progress = null;
+    const typing = {};
+    $$("[data-tb]").forEach((i) => { typing[i.dataset.tb] = i.type === "date" ? fromIso(i.value) : i.value; });
     await renderDrawings();
+    let changed = false;
+    $$("[data-tb]").forEach((i) => {
+      const k = i.dataset.tb;
+      if (!(k in typing)) return;
+      const shown = i.type === "date" ? fromIso(i.value) : i.value;
+      if (shown !== typing[k]) { i.value = i.type === "date" ? toIso(typing[k]) : typing[k]; changed = true; }
+    });
+    if (changed) saveTitleBlock();
+  }
+}
+
+/* Plotted PDFs: the DXF's sheets, every one an A3 page in black at its lineweights, as they come off the plotter.
+   Made the first time they are asked for (a few seconds a sheet); then printed straight from the browser, or opened. */
+async function plotAndPrint(key, print) {
+  if (DT.plotting) return;
+  DT.plotting = true;
+  const what = key ? "this drawing" : "the whole set";
+  toast(`Plotting ${what} to PDF…`);
+  try {
+    const r = await runJob(api("POST", "/api/details/plot", key ? { key } : {}), { overlay: true });
+    const url = `/api/details/pdf/${encodeURIComponent(r.pdf)}?t=${Date.now()}`;
+    if (!print) { window.open(url, "_blank"); return; }
+    let frame = document.getElementById("dtPrintFrame");
+    if (frame) frame.remove();
+    frame = document.createElement("iframe");
+    frame.id = "dtPrintFrame";
+    frame.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0";
+    frame.onload = () => {
+      setTimeout(() => {
+        try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+        catch (e) { window.open(url, "_blank"); }         // a browser that will not print a PDF in a frame: open it
+      }, 400);
+    };
+    frame.src = url;
+    document.body.appendChild(frame);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    DT.plotting = false;
   }
 }

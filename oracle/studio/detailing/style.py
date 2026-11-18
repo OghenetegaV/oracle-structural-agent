@@ -60,6 +60,21 @@ LAYERS = {
     "Section Line": (1, -3, "CONTINUOUS"),              # section flags (red)
     "Section Label": (1, -3, "CONTINUOUS"),
     "beam name": (7, -3, "CONTINUOUS"),
+    # columns (from the office's column sample)
+    "COLUMN OUTLINE": (4, -3, "CONTINUOUS"),            # concrete in elevation and section (cyan)
+    "DIMENSION": (3, -3, "CONTINUOUS"),                 # levels and dimensions (green)
+    "SECTION TEXT": (7, -3, "CONTINUOUS"),              # section marks and titles
+    "Call out": (7, -3, "CONTINUOUS"),                  # bar call-out lines and their arrows
+    # staircases (from the office's staircase sample)
+    "Staircase": (7, -3, "CONTINUOUS"),                 # the blockwall hatch on plan
+    "REINFT": (1, 25, "CONTINUOUS"),                    # bars (red)
+    "DIM": (8, -3, "CONTINUOUS"),                       # dimensions
+    "Beams": (2, -3, "CONTINUOUS"),                     # beams and landings on plan (yellow)
+    "2d tarama cephe": (7, -3, "CONTINUOUS"),           # hatches in section
+    # general arrangement (from the office's GA sample)
+    "Column Line": (7, -3, "CONTINUOUS"),               # columns that stop at the level, outlined
+    "Slab Label": (5, -3, "CONTINUOUS"),                # panel types, span arrows, thickness (blue)
+    "A-ROOF-PATT": (8, -3, "CONTINUOUS"),               # the cross over a bay without a slab
     "Quantity Table Line": (161, -3, "CONTINUOUS"),
     "Quantity Table Title": (1, -3, "CONTINUOUS"),
     "Quantity Table Text": (250, -3, "CONTINUOUS"),
@@ -84,7 +99,14 @@ TEXT_STYLES = {
     "Rebar Label ARIALN": ("ARIALN.TTF", 1.0),      # beam bar, link and section labels
     "Axis Label(Dir 1)": ("ARIALNB.TTF", 1.0),      # grid labels in elevation
     "Beam Label": ("ARIALN.TTF", 1.0),              # beam titles "F.F BEAM 01 (225x450)"
+    "romans": ("romans.shx", 1.0),                  # column levels and dimensions
+    "DIMENSION": ("romans.shx", 0.6),
+    "Romans": ("arial.ttf", 0.85),                  # small levels on the stair sections               # column levels and dimensions (the office's D50 / D25)
 }
+
+# columns, printed mm at 1:50 (the sample's model sizes / 50)
+COLUMN_SIZE = {"sheet_title": 40.0, "title": 1.76, "note": 1.0, "size": 1.2, "level": 1.75, "bar_label": 1.4,
+               "section_mark": 1.75, "section_small": 0.6, "section_title": 1.76, "table_text": 1.9, "table_small": 1.1}
 
 # beams, printed mm at 1:50 (the sample's model sizes / 50)
 BEAM_SIZE = {"label": 2.0, "grid_text": 1.25, "grid_bubble_r": 1.5, "dim_text": 2.0, "beam_name": 4.0, "group_title": 10.0,

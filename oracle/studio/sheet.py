@@ -75,6 +75,8 @@ def _level_order(key: Optional[str]) -> float:
         return -float(key.split(":")[1])
     if key == "MEZZANINE":
         return 0.5
+    if key == "PENTHOUSE":
+        return 900.0                # above every numbered floor, under the roof
     return 500.0
 
 
@@ -88,10 +90,11 @@ class PlanView:
     order: float = 500.0
     include: bool = False           # framed by Studio
     note: str = ""
+    drawn_title: str = ""           # the title on the drawing, when the engineer has renamed the view
 
     def to_dict(self, factor: float) -> dict:
         return {"id": self.id, "title": self.title, "kind": self.kind, "level_key": self.level_key, "order": self.order,
-                "include": self.include, "note": self.note,
+                "include": self.include, "note": self.note, "drawn_title": self.drawn_title,
                 "size_m": [round((self.box[2] - self.box[0]) * factor / 1000, 1), round((self.box[3] - self.box[1]) * factor / 1000, 1)],
                 "box": [round(v, 3) for v in self.box]}
 

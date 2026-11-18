@@ -58,6 +58,104 @@ def load_results(project) -> Optional[dict]:
     return None
 
 
+def design_elements(project, basis: DesignBasis, out: dict) -> dict:
+    """The slabs (by panel, BS 8110 Tables 3.12 / 3.14, or STAAD's plates where the loads are uneven), the pad
+    footings (from STAAD's reactions and the bearing pressure) and the stairs (BS 8110 section 3.10), designed with
+    the frame so the Design step shows them; the Details step details the same designs."""
+    elements = {"slabs": [], "footings": [], "stairs": []}
+    try:
+        from .detailing.slab import design_slabs
+        names = [lv.ga.name for lv in project.levels]
+        for k, panels in design_slabs(project, out, basis):
+            elements["slabs"].append({"level": k, "name": names[k] if k < len(names) else f"Level {k + 1}", "panels": [{
+                "id": p.id, "use": getattr(p, "use", ""), "qk": round(p.qk, 2), "lx": round(p.lx), "ly": round(p.ly),
+                "h": p.h, "case": "1-way" if p.one_way else p.case, "method": p.method,
+                "n": round(p.n, 2), "msx": round(p.moments.get("sx_pos", 0.0), 1), "msy": round(p.moments.get("sy_pos", 0.0), 1),
+                "b1": _mesh(p.bottom.get(p.short)), "b2": _mesh(p.bottom.get("y" if p.short == "x" else "x")),
+                "deflection": list(p.deflection), "ok": p.ok, "calc": list(p.calc), "problems": list(p.notes)}
+                for p in panels]})
+    except Exception as exc:                                    # noqa: BLE001 - the frame's design stands without them
+        elements["errors"] = [f"Slabs: {exc}"]
+    try:
+        elements["foundation"], elements["footings"] = foundation_elements(project, out, basis)
+    except Exception as exc:                                    # noqa: BLE001
+        elements.setdefault("errors", []).append(f"Footings: {exc}")
+    try:
+        elements["stairs"] = stair_elements(project, out, basis)
+    except Exception as exc:                                    # noqa: BLE001
+        elements.setdefault("errors", []).append(f"Stairs: {exc}")
+    return elements
+
+
+def foundation_elements(project, results: dict, basis) -> tuple:
+    """The foundation for the Design step: (the system and why, a row for every footing of every kind)."""
+    from .detailing.foundation_design import SYSTEMS, design_foundations
+    fd = design_foundations(project, results, basis)
+    rows = []
+    if fd.system == "pads":
+        for pd in fd.pads:
+            if pd.kind == "pad":
+                rows.append({"ref": pd.ref, "kind": "pad", "type": pd.type, "size": f"{pd.B} × {pd.B}", "B": pd.B, "h": pd.h,
+                             "bars": f"{pd.n}Y{pd.dia}-{pd.spacing}" if pd.n else "", "under": pd.ref,
+                             "gk": round(pd.gk), "qk": round(pd.qk), "nu": round(pd.nu), "p_serv": round(pd.p_serv, 1),
+                             "ok": pd.ok, "calc": list(pd.calc), "problems": list(pd.problems)})
+        for cf in fd.combined:
+            rows.append({"ref": cf.name, "kind": "combined", "type": cf.name, "size": f"{cf.Lx:.0f} × {cf.Ly:.0f} ({cf.shape})",
+                         "h": cf.h, "bars": f"B Y{cf.bottom[0]}-{cf.bottom[1]} / Y{cf.trans[0]}-{cf.trans[1]}"
+                         + (f", T Y{cf.top[0]}-{cf.top[1]}" if cf.top else ""),
+                         "under": ", ".join(p.ref for p in cf.pads), "p_serv": cf.p_serv, "ok": cf.ok,
+                         "calc": list(cf.calc), "problems": list(cf.problems)})
+        seen = {}
+        for st in fd.strips:
+            seen.setdefault(st.type, []).append(st)
+        for t, group in seen.items():
+            st = group[0]
+            rows.append({"ref": t, "kind": "strip", "type": t, "size": f"{st.B} wide, {sum(x.length for x in group) / 1000:.1f} m",
+                         "h": st.h, "bars": f"Y{st.trans[0]}-{st.trans[1]}, {st.long[0]}Y{st.long[1]} along",
+                         "under": f"{len(group)} wall run{'s' if len(group) != 1 else ''}", "p_serv": st.p_serv, "ok": True,
+                         "calc": list(st.calc), "problems": []})
+    elif fd.system == "raft":
+        r = fd.raft
+        rows.append({"ref": "RAFT", "kind": "raft", "type": "RAFT", "size": f"{r.x1 - r.x0:.0f} × {r.y1 - r.y0:.0f}", "h": r.h,
+                     "bars": f"B Y{r.bottom[0]}-{r.bottom[1]}, T Y{r.top[0]}-{r.top[1]} each way", "under": "the whole building",
+                     "p_serv": r.p_serv, "ok": r.ok, "calc": list(r.calc), "problems": list(r.problems)})
+    else:
+        for c in fd.caps:
+            p = c.pads[0]
+            rows.append({"ref": p.ref, "kind": "pile cap", "type": c.type, "size": f"{c.x1 - c.x0:.0f} × {c.y1 - c.y0:.0f}",
+                         "h": c.h, "bars": f"{c.n} pile{'s' if c.n > 1 else ''}; Y{c.bars[0]}-{c.bars[1]}", "under": p.ref,
+                         "p_serv": round(p.gk + p.qk), "ok": c.ok, "calc": list(c.calc), "problems": list(c.problems)})
+    summary = {"system": fd.system, "chosen_by": fd.chosen_by, "choice": (getattr(project, "decisions", None) or {}).get("foundation_system", "auto"),
+               "systems": [{"key": k, "label": v} for k, v in SYSTEMS.items()], "calc": list(fd.calc),
+               "notes": list(dict.fromkeys(fd.notes)), "footprint": round(fd.footprint, 1), "covered": round(fd.covered, 1)}
+    return summary, rows
+
+
+def stair_elements(project, results: Optional[dict], basis) -> list:
+    """Every stair type, read from the plans and designed in its scheme (BS 8110 section 3.10), for the Design step."""
+    out_ = []
+    from .detailing.stair import SCHEMES, find_stairs
+    for st in find_stairs(project, results, basis):
+        out_.append({
+            "type": st.name, "kind": st.kind, "scheme": st.scheme, "key": st.key, "read": st.read,
+            "schemes": [{"key": k, "label": v} for k, v in SCHEMES.items()], "spiral": st.spiral,
+            "flights": [{"n": f.n, "risers": f.risers, "width": round(f.width), "span": f.span, "L": round(f.L),
+                         "M": round(f.M, 1), "main": f"Y{f.main[0]}-{f.main[1]}" if f.main else "", "ok": f.ok,
+                         "foot": f.foot.kind, "head": f.head.kind} for f in st.flights],
+            "landings": [{"n": q["n"], "L": round(q["L"]), "M": round(q["M"], 1), "main": f"Y{q['main'][0]}-{q['main'][1]}"}
+                         for q in st.landings],
+            "count": len(st.zones), "at": [z[2] for z in st.zones], "waist": st.waist,
+            "risers": st.n, "R": round(st.R, 1), "G": st.G, "pitch": round(st.pitch, 1), "L": round(st.L),
+            "M": round(st.M, 1), "main": f"Y{st.main[0]}-{st.main[1]}" if st.main else "",
+            "top": f"Y{st.top[0]}-{st.top[1]}" if st.top else "", "dist": f"Y{st.dist[0]}-{st.dist[1]}" if st.dist else "",
+            "deflection": list(st.deflection), "ok": st.ok, "calc": list(st.calc), "problems": list(st.notes)})
+    return out_
+
+
+def _mesh(b) -> str:
+    return f"Y{b[0]}-{b[1]}" if b else ""
+
+
 def prepare(project, basis: DesignBasis) -> tuple:
     """(model, .std path) without running anything: for 'download the model' and 'open in STAAD'."""
     model = build_model(project, basis)
@@ -80,6 +178,8 @@ def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_te
         raise StaadError("STAAD reported errors: " + " | ".join(results["errors"][:3]))
     say("Designing to BS 8110", "")
     out = design_all(project, basis, model, results)
+    say("Designing the slabs, footings and stairs", "BS 8110")
+    out["elements"] = design_elements(project, basis, out)
     out["std"] = str(std)
     results_path(project).write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out

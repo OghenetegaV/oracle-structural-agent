@@ -123,9 +123,41 @@ class ExistingGA(unittest.TestCase):
 
     def test_an_opening_can_be_marked_with_the_word_void(self):
         p = Project(open_sheet(build_ga(Path(self.tmp.name) / "void text.dxf", void_as_text=True)))
-        p.use_existing_ga()
+        report = p.use_existing_ga()
         self.assertNotIn(p.grid.bay_name(2, 0), p.levels[0].ga.slabs)
         self.assertEqual(len(p.levels[0].ga.slabs), 5)
+        self.assertEqual(p.levels[0].ga.openings[p.grid.bay_name(2, 0)]["kind"], "void")
+        self.assertEqual(report["levels"][0]["void_bays"], 1)
+
+    def test_voids_and_stairs_are_identified(self):
+        p = Project(open_sheet(self.ga_path))
+        p.use_existing_ga()
+        first, bay = p.levels[0].ga, p.grid.bay_name(2, 0)
+        self.assertEqual(first.openings[bay]["kind"], "void")          # the X-marked bay
+        r = p.analysis()[0]
+        self.assertEqual([o["bay"] for o in r["openings"]], [bay])
+        self.assertEqual(r["counts"]["voids"], 1)
+        # a stairwell marked by its text is a stair zone for the staircase design
+        path = build_ga(Path(self.tmp.name) / "stair text.dxf", void_as_text=True)
+        doc = ezdxf.readfile(path)
+        for e in doc.modelspace().query("TEXT"):
+            if e.dxf.text == "VOID":
+                e.dxf.text = "STAIRCASE"
+        doc.saveas(path)
+        q = Project(open_sheet(path))
+        report = q.use_existing_ga()
+        self.assertEqual(q.levels[0].ga.openings[bay]["kind"], "stair")
+        self.assertEqual(report["levels"][0]["stair_bays"], 1)
+        self.assertEqual(len(q.facts(q.levels[0].plan).stairs), 1)
+        # the engineer can change the mark, fill the bay with slab, and it all survives a save
+        q.levels[0].ga.set_opening(q.grid, bay, "void")
+        self.assertEqual(q.levels[0].ga.openings[bay]["kind"], "void")
+        with mock.patch.object(project_mod, "PROJECT_DIR", Path(self.tmp.name) / "projects2"):
+            q.save()
+            again = Project.open(path)
+        self.assertEqual(again.levels[0].ga.openings[bay]["kind"], "void")
+        q.levels[0].ga.set_slab(q.grid, bay, True)
+        self.assertNotIn(bay, q.levels[0].ga.openings)
 
     def test_the_choice_is_saved_and_not_asked_again(self):
         with mock.patch.object(project_mod, "PROJECT_DIR", Path(self.tmp.name) / "projects"):
@@ -166,6 +198,55 @@ class ExistingGA(unittest.TestCase):
             self.assertEqual(len(out["report"]["levels"]), 3)
             self.assertTrue(out["has_ga"])
             self.assertIsNone(out["ga_detected"])
+
+
+@tier("unit")
+class AuditFixes(unittest.TestCase):
+    """Defects found in the November 2026 audit, kept fixed."""
+
+    def test_a_stair_is_named_by_the_grid_lines_at_its_edges(self):
+        from oracle.studio.detailing.stair import _where
+        from oracle.studio.grid import Axis, Grid
+        g = Grid([Axis("15", "V", 7108, 0, 1), Axis("16", "V", 9748, 0, 1), Axis("16``", "V", 12388, 0, 1)],
+                 [Axis("21", "H", 7009, 0, 1), Axis("20``", "H", 8429, 0, 1), Axis("20`", "H", 9139, 0, 1),
+                  Axis("20", "H", 10671, 0, 1)], "drawn")
+        # a stair from 21 to 20 over three bays: named by its whole extent, not by the bay at its middle
+        self.assertEqual(_where(g, (7163, 7133, 9583, 10585)), "15–16 / 21–20")
+
+    def test_a_level_takes_the_views_words_only_when_they_name_a_level(self):
+        from oracle.studio.project import _names_a_level, title_level_name
+        self.assertTrue(_names_a_level("PENT FLOOR GENERAL ARRANGEMENT"))
+        self.assertEqual(title_level_name("PENT FLOOR GENERAL ARRANGEMENT"), "Pent floor")
+        self.assertFalse(_names_a_level("Audit plan"))             # a roof view renamed this stays "Roof"
+
+    def test_grid_labels_take_primes_as_drawn(self):
+        from oracle.studio.project import _label_ok
+        for ok in ("3", "3a", "15`", "15``", "B'", "D1"):
+            self.assertTrue(_label_ok(ok), ok)
+        for bad in ("", "`", "a b", "3/4", "1-2"):
+            self.assertFalse(_label_ok(bad), bad)
+
+    def test_a_malformed_edit_is_refused_and_rolled_back(self):
+        from fastapi.testclient import TestClient
+        from oracle.studio import server
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = build_drawing(root / "plan.dxf")
+            with mock.patch.object(project_mod, "PROJECT_DIR", root / "projects"),                     mock.patch.object(server, "PROJECT_DIR", root / "projects"),                     mock.patch.object(server, "INPUT_DIR", root), mock.patch.object(server, "UPLOAD_DIR", root / "uploads"):
+                c = TestClient(server.create_app())
+                job = c.post("/api/open", json={"path": str(path)}).json()["job"]
+                for _ in range(200):
+                    if c.get(f"/api/job/{job}").json()["state"] != "running":
+                        break
+                    time.sleep(0.05)
+                snap = c.get("/api/project").json()
+                level = snap["levels"][0]["plan_id"]
+                r = c.post("/api/ga/edit", json={"level": level, "op": "delete"})         # no key (an opening's Delete)
+                self.assertEqual(r.status_code, 200)
+                r = c.post("/api/ga/edit", json={"level": level, "op": "column", "ref": None})
+                self.assertEqual(r.status_code, 400)                                     # not a server error
+                after = c.get("/api/project").json()
+                self.assertEqual(after["ga"][0]["counts"], snap["ga"][0]["counts"])        # nothing half-applied
 
 
 if __name__ == "__main__":

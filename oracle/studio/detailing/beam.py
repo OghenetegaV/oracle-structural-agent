@@ -30,11 +30,13 @@ from ezdxf.enums import TextEntityAlignment
 
 from ..bs8110 import LINK_DIA, area, beam_bars
 from .bbs import write_csv
-from .rules import Register, lap, up25
+from .rules import Register, lap, lapped_lengths, up25
 from .sheet import Drawing, general_notes
 from .style import BEAM_SIZE, UNIT_WEIGHT
 
 MAX_ELEV_M = 27.0            # the longest run drawn as one elevation at 1:50 on an A1 sheet
+MAX_SECTIONS = 3             # sections per beam: its critical places only
+FLANGE = 450.0               # the slab shown either side of a beam in its section, mm
 
 
 @dataclass
@@ -147,7 +149,7 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
     beams drawn once, "2 NO. THUS"), and the floor's BEAM ELEVATIONS QUANTITY TAKE OFF."""
     mat = basis.materials()
     dwg = Drawing("Beam reinforcement detail", project.sheet.source.stem, number, info=getattr(project, "info", None),
-                  scale=50, scale_text="1:50 (SECTIONS 1:25) AT A1", notes=general_notes(basis, [
+                  scale=50, scale_text="1:50 AT A1", notes=general_notes(basis, [
                       "Beams: top bars over the supports extend 0.25 x clear span beyond the support face; the top corner "
                       "bars between them are lapped onto them; bottom bars overlap at interior supports and are turned up "
                       "at end supports.",
@@ -155,7 +157,9 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
                       "nominal spacing between. First link 50 mm from the support face. Only the first and last link of each "
                       "zone is drawn; the label gives number x sets, size, mark and spacing.",
                       "Bar marks run in order along the elevations, floor by floor.",
-                      "Beam elevations at 1:50, sections at 1:25.",
+                      "Beam elevations and sections drawn full size, plotted at 1:50. Sections are cut at each beam's "
+                      "critical places only: the heaviest top steel, the heaviest bottom steel, and any change of size.",
+                      "Bars longer than 11.5 m are made of lengths lapped a full tension lap.",
                   ]))
     g = project.grid
     notes: list = []
@@ -166,17 +170,10 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
     csv_reg = Register()
     for k, lvr in enumerate(results["levels"]):
         cols = {c["ref"]: c for c in analysis[k]["columns"]}
+        slabs = {tuple(c_): int(s_.get("thickness") or 150) for s_ in analysis[k].get("slabs", []) for c_ in s_["bays"]}
         prefix = _level_prefix(project.levels[k].ga.name)
         # identical runs (the same spans, sections, supports, bars and links, either way round) are drawn once
-        groups: dict = {}
-        order = []
-        for orient, axis, run in beam_lines(project, lvr):
-            label = (g.v[axis].label if orient == "V" else g.h[axis].label)
-            parts = _split(run)
-            key = tuple(_signature(pt, cols, g, orient, mat) for pt in parts)
-            if key not in groups:
-                order.append(key)
-            groups.setdefault(key, []).append((orient, label, parts))
+        groups, order = beam_groups(project, lvr, cols, mat)
         if not order:
             continue
         reg = Register()
@@ -191,7 +188,7 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
             members = groups[key]
             orient, label, parts = members[0]
             for n_part, part in enumerate(parts):
-                plan = _plan_elevation(project, cols, orient, label, part, mat, basis, notes, len(members))
+                plan = _plan_elevation(project, cols, orient, label, part, mat, basis, notes, len(members), slabs)
                 plan["title"] = (f"{prefix} BEAM {n_beam:02d} ({_sizes(part)})" + (" Cont'd" if n_part else ""),
                                  f"{len(members)} NO. THUS" if len(members) > 1 else "")
                 plans.append(plan)
@@ -228,6 +225,22 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": total_bars, "mass": mass, "notes": notes}
 
 
+def beam_groups(project, lvr: dict, cols: dict, mat) -> tuple:
+    """A level's beam runs grouped as the beam drawing draws them: ({signature: [(orient, grid label, parts)]},
+    [signatures in drawing order]). BEAM 01, 02 ... are the groups in that order, on the beam drawing and the GA."""
+    g = project.grid
+    groups: dict = {}
+    order = []
+    for orient, axis, run in beam_lines(project, lvr):
+        label = (g.v[axis].label if orient == "V" else g.h[axis].label)
+        parts = _split(run)
+        key = tuple(_signature(pt, cols, g, orient, mat) for pt in parts)
+        if key not in groups:
+            order.append(key)
+        groups.setdefault(key, []).append((orient, label, parts))
+    return groups, order
+
+
 def _level_prefix(name: str) -> str:
     """"First floor" -> "F.F", "Roof" -> "R.", as the office names its beams."""
     words = name.split()
@@ -257,7 +270,82 @@ def _group_title(dwg, text: str, h_mm: float, colour: int = 3) -> None:
 
 # --- one elevation: its bars, links and cuts, before any drawing -----------------------------------------------------
 
-def _plan_elevation(project, cols, orient, label, part, mat, basis, notes, times) -> dict:
+def _slab_sides(g, orient, part, x_local, slabs) -> tuple:
+    """(thickness of the slab on the low side, on the high side) of a beam at a point along it; 0 where there is none.
+    Low side: south of a beam along x, west of a beam along y."""
+    if orient == "H":
+        world = g.v[part[0].a[0]].pos + x_local
+        axes = g.v
+        j = part[0].a[1]
+    else:
+        world = g.h[part[0].a[1]].pos + x_local
+        axes = g.h
+        i = part[0].a[0]
+    n = max((m for m in range(len(axes) - 1) if axes[m].pos <= world + 1), default=0)
+    if orient == "H":
+        return slabs.get((n, j - 1), 0), slabs.get((n, j), 0)
+    return slabs.get((i - 1, n), 0), slabs.get((i, n), 0)
+
+
+def _cap_lengths(bars: list, cuts: list, fcu: float) -> list:
+    """Bars longer than the office's 11.5 m broken into lengths lapped a full tension lap (rules.lapped_lengths);
+    the first length keeps the bend at the start, the last the one at the end. Sections keep naming the first."""
+    out, first = [], {}
+    for bar in bars:
+        if bar["face"] not in ("T", "B"):
+            out.append(bar)
+            continue
+        legs = bar["legs"]
+        runs = lapped_lengths(bar["xa"], bar["xb"], bar["dia"], fcu, extra=sum(abs(l_) for _e, l_ in legs))
+        if len(runs) == 1:
+            out.append(bar)
+            continue
+        for n, (ra, rb) in enumerate(runs):
+            mine = tuple(l_ for l_ in legs if (l_[0] == "a" and n == 0) or (l_[0] == "b" and n == len(runs) - 1))
+            if len(mine) == 2:
+                shape, dims = "21", {"A": abs(mine[0][1]), "B": rb - ra, "C": abs(mine[1][1])}
+            elif mine:
+                shape, dims = "11", {"A": rb - ra, "B": abs(mine[0][1])}
+            else:
+                shape, dims = "00", {"A": rb - ra}
+            piece = dict(bar, xa=ra, xb=rb, legs=mine, shape=shape, dims=dims, lap_row=n % 2)
+            if n:
+                piece["support"] = None
+            first.setdefault(id(bar), piece)
+            out.append(piece)
+    for cut in cuts:
+        n_t, d_t, bar_t = cut["top"]
+        if bar_t is not None and id(bar_t) in first:
+            cut["top"] = (n_t, d_t, first[id(bar_t)])
+        if id(cut["bottom"]) in first:
+            cut["bottom"] = first[id(cut["bottom"])]
+    return out
+
+
+def _critical(cands: list) -> list:
+    """The sections worth drawing for a beam (at most three): where the top steel is heaviest (over a support),
+    where the bottom steel is heaviest (midspan), and a span of another size if there is one."""
+    sups = [c for c in cands if c["kind"] == "S"]
+    mids = [c for c in cands if c["kind"] == "M"]
+    out = []
+    if sups:
+        out.append(max(sups, key=lambda c: (c["top"][0] * c["top"][1] ** 2, c["h"], c["b"])))
+    if mids:
+        out.append(max(mids, key=lambda c: (c["bottom"]["n"] * c["bottom"]["dia"] ** 2, c["h"], c["b"])))
+    sizes = {(c["b"], c["h"]) for c in out}
+    for c in sorted(mids, key=lambda c: (-c["h"], -c["b"])):
+        if (c["b"], c["h"]) not in sizes:
+            out.append(c)
+            break
+    seen, uniq = set(), []
+    for c in out:
+        if c["sig"] not in seen:
+            seen.add(c["sig"])
+            uniq.append(c)
+    return uniq[:MAX_SECTIONS]
+
+
+def _plan_elevation(project, cols, orient, label, part, mat, basis, notes, times, slabs=None) -> dict:
     """Everything an elevation shows, in local mm along the beam: supports, bars (with what goes in the schedule),
     link zones and the sections cut through it. Nothing is registered or drawn here."""
     g = project.grid
@@ -361,15 +449,20 @@ def _plan_elevation(project, cols, orient, label, part, mat, basis, notes, times
             if ps:
                 zones.append({"first": ps[0], "last": ps[-1], "n": len(ps), "s": int(sp), "bar": link_bar, "h": h,
                               "top": 0.0})
-        # the cuts: near the first support and at midspan
+        # the candidate cuts: near each support and at midspan; only the critical ones are drawn
         hg = hanger.get(i)
         bot = bottom[i]
         for kind, x_cut, top_bars in (("S", face_a + 400, (sup[i]["n"], sup[i]["dia"], sup[i]["bar"])),
+                                      ("S", face_b - 400, (sup[i + 1]["n"], sup[i + 1]["dia"], sup[i + 1]["bar"])),
                                       ("M", (face_a + face_b) / 2, (2, 16, hg) if hg else (sup[i]["n"], sup[i]["dia"],
                                                                                            sup[i]["bar"]))):
-            sig = (b, h, top_bars[0], top_bars[1], bot["n"], bot["dia"], dia, int(s1 if kind == "S" else s2))
+            slab = _slab_sides(g, orient, part, x_cut, slabs or {})
+            sig = (b, h, top_bars[0], top_bars[1], bot["n"], bot["dia"], dia, int(s1 if kind == "S" else s2), slab)
             cuts.append({"x": x_cut, "sig": sig, "grid": label, "b": b, "h": h, "top": top_bars, "bottom": bot,
-                         "link": link_bar, "link_s": int(s1 if kind == "S" else s2), "cover": c, "n_links": len(pos)})
+                         "link": link_bar, "link_s": int(s1 if kind == "S" else s2), "cover": c, "n_links": len(pos),
+                         "kind": kind, "slab": slab})
+    cuts = _critical(cuts)
+    bars = _cap_lengths(bars, cuts, fcu)
     return {"xs": xs, "widths": widths, "node_label": node_label, "has_col": has_col, "part": part, "h_max": h_max,
             "b_w": b_w, "bars": bars, "zones": zones, "cuts": cuts, "times": times, "cover": c, "link": link}
 
@@ -479,10 +572,11 @@ def _draw_elevation(dwg, plan) -> None:
         if bar["face"] == "L":
             continue
         dia = bar["dia"]
+        lap_off = 1.5 * dia if bar.get("lap_row") else 0.0     # a second length drawn beside the first at the lap
         if bar["face"] == "T":
-            y = y_top_bar - dia / 2 - (30 if bar["row"] == 1 else 0)
+            y = y_top_bar - dia / 2 - (30 if bar["row"] == 1 else 0) - lap_off
         else:
-            y = top - bar["h"] + c + link + dia / 2 + (dia if bar["row"] else 0)
+            y = top - bar["h"] + c + link + dia / 2 + (dia if bar["row"] else 0) + lap_off
         pts = [(X(bar["xa"]), y), (X(bar["xb"]), y)]
         for end, leg in bar["legs"]:
             q = pts[0] if end == "a" else pts[-1]
@@ -510,21 +604,38 @@ def _draw_elevation(dwg, plan) -> None:
                 _arrow(v, (far, ym), (end, ym), BEAM_SIZE["arrow"] * k)
         else:                                          # a short zone: the label below the beam on a leader
             _label(v, text, (X(xm), ym), top - z["h"] - 1300, X(xm), "Link Label", BEAM_SIZE["label"], colour=3)
-    # bar labels: top bars above the beam, bottom bars below, staggered so none overlap
+    # bar labels: top bars above the beam, bottom bars below; each label (its text, shelf and leader) clear of the
+    # grid lines and column stubs and of the other labels, on up to three rows
     used = {"T": [], "B": []}
+    keep_off = [(x - widths[i] / 2 - 0.8 * k, x + widths[i] / 2 + 0.8 * k) for i, x in enumerate(xs)]
     for bar in plan["bars"]:
         if bar["face"] not in ("T", "B"):
             continue
         text = f"{bar['n']}Y{bar['dia']}-{int(bar['bar'].mark)}"
+        tw = len(text) * BEAM_SIZE["label"] * 0.55 * k
         span = bar["xb"] - bar["xa"]
-        at_x = bar["xa"] + span * (0.3 if bar["face"] == "T" else 0.35)
-        row = 0
-        while any(abs(at_x - u) < 25 * k and r_ == row for u, r_ in used[bar["face"]]):
-            row += 1
-            if row > 2:
-                at_x += 10 * k
-                row = 0
-        used[bar["face"]].append((at_x, row))
+        pref = bar["xa"] + span * (0.3 if bar["face"] == "T" else 0.35)
+        step = max(span / 30.0, 50.0)
+        cands = sorted((bar["xa"] + 0.08 * span + n * step for n in range(int(0.84 * span / step) + 1)),
+                       key=lambda q: abs(q - pref)) or [pref]
+
+        def clear_of_axes(q):
+            return all(q + 0.5 * k < a_ or q - tw - 0.5 * k > b_ for a_, b_ in keep_off)
+
+        def clear_of_labels(q, row):
+            return all(q + 1.0 * k < u0 or q - tw - 1.0 * k > u1 for u0, u1, r_ in used[bar["face"]] if r_ == row)
+        pick = None
+        for row in range(3):
+            for q in cands:
+                if clear_of_axes(q) and clear_of_labels(q, row):
+                    pick = (q, row)
+                    break
+            if pick:
+                break
+        if pick is None:
+            pick = next(((q, r_) for r_ in range(3) for q in cands if clear_of_labels(q, r_)), (pref, 0))
+        at_x, row = pick
+        used[bar["face"]].append((at_x - tw, at_x, row))
         if bar["face"] == "T":
             shelf_y = top + 350 + row * 250
         else:
@@ -573,43 +684,91 @@ def _link_positions(a: float, b: float, z: float, s1: float, s2: float) -> list:
 
 # --- a cross-section -------------------------------------------------------------------------------------------------------
 
+def _break_v(v, x, y0, y1, k):
+    """A break (continuity) line across the end of a slab shown beside a beam."""
+    ym = (y0 + y1) / 2
+    v.pline([(x, y0 - 0.8 * k), (x, ym - 0.5 * k), (x - 0.5 * k, ym - 0.15 * k), (x + 0.5 * k, ym + 0.15 * k),
+             (x, ym + 0.5 * k), (x, y1 + 0.8 * k)], "Break Line")
+
+
 def _section_view(dwg, name: str, cut: dict, basis) -> None:
-    """The office's section: concrete (yellow), the link (red, rounded, with its hook), the bars as circles, b and h
-    dimensioned, the link and bar labels on leaders, titled "(A) 1 - 1"."""
+    """The office's section: the beam with the slab it carries either side (ended with break lines), the link (red,
+    rounded, with its hook), the bars as circles; each row of bars led straight up (top) or down (bottom) to one shelf
+    with its label, the link's label on a shelf with a leader and arrow to the link; depth and width dimensioned;
+    titled "(A) 1 - 1"."""
     b, h, c = cut["b"], cut["h"], cut["cover"]
-    k = 25
-    W = b + 1500
-    v = dwg.place(W, h + 1050, 25, gap=8.0)
-    ox, oy = 330.0, 520.0
-    v.rect(ox, oy, ox + b, oy + h, "Beam Line(D)")
+    k = 50                                               # on the elevations' 1:50 sheet, drawn full size
+    lh = BEAM_SIZE["label"] * k                          # label height, local mm
+    t_lo, t_hi = cut.get("slab") or (0, 0)
+    el, er = (FLANGE if t_lo else 0.0), (FLANGE if t_hi else 0.0)
     ld = cut["link"]["dia"]
-    ib = c + ld / 2
-    _rounded(v, [(ox + ib, oy + h - ib), (ox + ib, oy + ib), (ox + b - ib, oy + ib), (ox + b - ib, oy + h - ib),
-                 (ox + ib, oy + h - ib)], 2 * ld, "Rebar Line", colour=1)
-    hx, hy = ox + b - ib, oy + h - ib
-    for off in (0, 1.2 * ld):                           # the 135° hook at the top corner
-        v.line((hx - 2.5 * ld - off, hy - off), (hx - 5 * ld - off, hy - 2.5 * ld - off), "Rebar Line")
     n_t, d_t, bar_t = cut["top"]
     n_b, d_b = cut["bottom"]["n"], cut["bottom"]["dia"]
+    kind = "R" if cut["link"].get("kind") == "R" else "Y"
+    t_text = f"{n_t}Y{d_t}-{int(bar_t['bar'].mark) if bar_t else ''}"
+    l_text = f"{cut['n_links']}{kind}{ld}-{int(cut['link']['bar'].mark)}-{cut['link_s']}"
+    b_text = f"{n_b}Y{d_b}-{int(cut['bottom']['bar'].mark)}"
+    tw = {t: len(t) * BEAM_SIZE["label"] * 0.55 * k for t in (t_text, l_text, b_text)}
+    ox = el + 2.6 * lh                                   # room on the left for the depth dimension
+    oy = 5.4 * lh
+    x_text = ox + b + 0.5 * lh                           # labels start clear of the beam's side
+    W = max(ox + b + er + 1.0 * lh, x_text + max(tw.values()) + 1.0 * lh)
+    H = oy + h + 5.0 * lh
+    v = dwg.place(W, H, 50, gap=8.0)
+    top = oy + h
+    # concrete: the web and, either side, the slab it carries
+    line = "Beam Line(D)"
+    v.line((ox - el, top), (ox + b + er, top), line)
+    v.line((ox, oy), (ox + b, oy), line)
+    v.line((ox, oy), (ox, top - t_lo if t_lo else top), line)
+    v.line((ox + b, oy), (ox + b, top - t_hi if t_hi else top), line)
+    if t_lo:
+        v.line((ox - el, top - t_lo), (ox, top - t_lo), line)
+        _break_v(v, ox - el, top - t_lo, top, k)
+    if t_hi:
+        v.line((ox + b, top - t_hi), (ox + b + er, top - t_hi), line)
+        _break_v(v, ox + b + er, top - t_hi, top, k)
+    # the link, with its hook
+    ib = c + ld / 2
+    _rounded(v, [(ox + ib, top - ib), (ox + ib, oy + ib), (ox + b - ib, oy + ib), (ox + b - ib, top - ib),
+                 (ox + ib, top - ib)], 2 * ld, "Rebar Line", colour=1)
+    hx, hy = ox + b - ib, top - ib
+    for off in (0, 1.2 * ld):                           # the 135° hook at the top corner
+        v.line((hx - 2.5 * ld - off, hy - off), (hx - 5 * ld - off, hy - 2.5 * ld - off), "Rebar Line")
 
     def row(n, dia, y):
         x0, x1 = ox + c + ld + dia / 2, ox + b - c - ld - dia / 2
-        for i in range(n):
-            x = x0 + (x1 - x0) * (i / (n - 1) if n > 1 else 0.5)
+        xs_ = [x0 + (x1 - x0) * (i / (n - 1) if n > 1 else 0.5) for i in range(n)]
+        for x in xs_:
             v.circle((x, y), dia / 2, "Rebar Line", fill=False)
-        return (x1, y)
-    t_at = row(n_t, d_t, oy + h - c - ld - d_t / 2)
-    b_at = row(n_b, d_b, oy + c + ld + d_b / 2)
-    v.dim((ox, oy), (ox + b, oy), -110, house="beam", layer="Dimension Line")
-    v.dim((ox, oy), (ox, oy + h), -110, vertical=True, house="beam", layer="Dimension Line")
-    t_mark = int(bar_t["bar"].mark) if bar_t else ""
-    _label(v, f"{n_t}Y{d_t}-{t_mark}", t_at, oy + h + 170, ox + b + 90, "Top Rebar Label", BEAM_SIZE["label"], left=False)
-    _label(v, f"{cut['n_links']}{'R' if cut['link'].get('kind') == 'R' else 'Y'}{ld}-{int(cut['link']['bar'].mark)}-{cut['link_s']}",
-           (ox + b - ib, oy + h * 0.55), oy + h * 0.75, ox + b + 160, "Link Label", BEAM_SIZE["label"], colour=3, left=False)
-    _label(v, f"{n_b}Y{d_b}-{int(cut['bottom']['bar'].mark)}", b_at, oy - 150, ox + b + 90, "Rebar Label", BEAM_SIZE["label"],
-           left=False)
-    v.text(f"{name} - {name.split()[-1]}", ox + b / 2, oy - 260, BEAM_SIZE["section_label"] * 1.4, TextEntityAlignment.TOP_CENTER,
-           "Section Label", style="Rebar Label ARIALN", colour=1)
+        return xs_
+    y_t = top - c - ld - d_t / 2
+    y_b = oy + c + ld + d_b / 2
+    xs_t, xs_b = row(n_t, d_t, y_t), row(n_b, d_b, y_b)
+
+    def callout(text, xs_, y_bar, shelf_y, layer, colour):
+        """Each bar led straight to the shelf; the label on the shelf, clear of the beam."""
+        for x in xs_:
+            v.line((x, y_bar), (x, shelf_y), "Leader Line")
+        v.line((min(xs_), shelf_y), (x_text + tw[text] + 0.3 * lh, shelf_y), "Leader Line")
+        v.text(text, x_text, shelf_y + 0.25 * lh, BEAM_SIZE["label"], TextEntityAlignment.BOTTOM_LEFT, layer,
+               style="Rebar Label ARIALN", colour=colour)
+    callout(t_text, xs_t, y_t, top + 3.2 * lh, "Top Rebar Label", 6)
+    callout(b_text, xs_b, y_b, oy - 0.8 * lh, "Rebar Label", 6)
+    # the link: its label on a shelf under the top bars', a leader down to the link's side with an arrow
+    ls = top + 1.6 * lh
+    start = (x_text - 0.3 * lh, ls)
+    v.line(start, (x_text + tw[l_text] + 0.3 * lh, ls), "Leader Line")
+    tip = (ox + b - ib, top - c - 0.3 * (h - 2 * c))
+    v.line(start, tip, "Leader Line")
+    _arrow(v, tip, start, BEAM_SIZE["arrow"] * k)
+    v.text(l_text, x_text, ls + 0.25 * lh, BEAM_SIZE["label"], TextEntityAlignment.BOTTOM_LEFT, "Link Label",
+           style="Rebar Label ARIALN", colour=3)
+    # dimensions: the depth on the left (beyond the slab), the width under the beam
+    v.dim((ox, oy), (ox, top), -(el + 1.4 * lh), vertical=True, house="beam", layer="Dimension Line")
+    v.dim((ox, oy), (ox + b, oy), -2.7 * lh, house="beam", layer="Dimension Line")
+    v.text(f"{name} - {name.split()[-1]}", ox + b / 2, oy - 3.9 * lh, BEAM_SIZE["section_label"] * 1.4,
+           TextEntityAlignment.TOP_CENTER, "Section Label", style="Rebar Label ARIALN", colour=1)
 
 
 # --- the office's beam schedule ------------------------------------------------------------------------------------------

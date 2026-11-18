@@ -70,27 +70,42 @@ def ga_views(sheet) -> list:
 
 
 def _crossed(region: list, g, crosses: list) -> bool:
-    """A diagonal running (near enough) corner to corner across the area's bounding box marks it as open."""
+    """A diagonal across the area marks it as open: one lying within the area (drafters often draw the X inside
+    the slab outline, a little in from the beams) and spanning at least half of it each way."""
     x0 = min(g.v[i].pos for i, _ in region)
     x1 = max(g.v[i + 1].pos for i, _ in region)
     y0 = min(g.h[j].pos for _, j in region)
     y1 = max(g.h[j + 1].pos for _, j in region)
-    tol = max(400.0, 0.1 * min(x1 - x0, y1 - y0))
-    corners = ((x0, y0), (x1, y1), (x0, y1), (x1, y0))
-    near = lambda p, c: abs(p[0] - c[0]) <= tol and abs(p[1] - c[1]) <= tol  # noqa: E731
+    tol = max(450.0, 0.1 * min(x1 - x0, y1 - y0))
     for a, b in crosses:
-        for c1, c2 in ((corners[0], corners[1]), (corners[2], corners[3])):
-            if (near(a, c1) and near(b, c2)) or (near(a, c2) and near(b, c1)):
-                return True
+        lx0, lx1 = sorted((a[0], b[0]))
+        ly0, ly1 = sorted((a[1], b[1]))
+        if lx0 >= x0 - tol and lx1 <= x1 + tol and ly0 >= y0 - tol and ly1 <= y1 + tol \
+                and lx1 - lx0 >= 0.5 * (x1 - x0) and ly1 - ly0 >= 0.5 * (y1 - y0):
+            return True
     return False
 
 
-def _enclosed_bays(g, ga: LevelGA, voids: list, crosses: list = ()) -> int:
+def _labelled(region: list, g, labels: list) -> bool:
+    x0 = min(g.v[i].pos for i, _ in region)
+    x1 = max(g.v[i + 1].pos for i, _ in region)
+    y0 = min(g.h[j].pos for _, j in region)
+    y1 = max(g.h[j + 1].pos for _, j in region)
+    cells = set(region)
+    return any(x0 < x < x1 and y0 < y < y1 and g.locate(x, y) in cells for x, y in labels)
+
+
+def _enclosed_bays(g, ga: LevelGA, voids: list, crosses: list = (), labels: Optional[list] = None) -> int:
     """Slab wherever beams close an area: bays are joined across every edge that has no beam; an area that
-    reaches the edge of the grid that way is outside the building, and one with a void marked in it is open."""
+    reaches the edge of the grid that way is outside the building, and one marked as a void or stair (by its
+    text, (x, y, "void" | "stair") in `voids`, or an X across it) is recorded in ga.openings instead (on a
+    roof, an X means no slab, the roof covering on its trusses, and is not recorded). When the GA labels its
+    panels (`labels`: the points of its "PANEL n" texts), an area is slab only if it holds a label. Returns the
+    number of enclosed areas left open for want of a label."""
     nv, nh = len(g.v) - 1, len(g.h) - 1
     seen: set = set()
     count = 0
+    unlabelled = 0
 
     def beam(a, b) -> bool:
         return "~".join(sorted((g.ref(*a), g.ref(*b)))) in ga.beams
@@ -116,14 +131,63 @@ def _enclosed_bays(g, ga: LevelGA, voids: list, crosses: list = ()) -> int:
                     stack.append(n)
         if outside:
             continue
-        if any(g.v[i].pos < vx < g.v[i + 1].pos and g.h[j].pos < vy < g.h[j + 1].pos for i, j in region for vx, vy in voids):
+        marks = [kind for vx, vy, kind in voids for i, j in region
+                 if g.v[i].pos < vx < g.v[i + 1].pos and g.h[j].pos < vy < g.h[j + 1].pos]
+        if marks or _crossed(region, g, crosses):
+            if ga.is_roof and "stair" not in marks:
+                continue                                    # an X on a roof: no slab there, not a void in a floor
+            kind = "stair" if "stair" in marks else "void"
+            why = ("Marked as a stair" if kind == "stair" else "Marked as a void" if marks else "Crossed through (an opening)")
+            for i, j in region:
+                ga.openings[g.bay_name(i, j)] = {"kind": kind, "reason": f"{why} on the existing GA.", "source": "drawing"}
             continue
-        if _crossed(region, g, crosses):
+        if labels is not None and not _labelled(region, g, labels):
+            unlabelled += 1                                 # enclosed, but the GA gives it no panel: not slab
             continue
         for i, j in region:
-            ga.slabs[g.bay_name(i, j)] = {"reason": "Enclosed by beams on the existing GA.", "source": "drawing"}
+            ga.slabs[g.bay_name(i, j)] = {"reason": "A labelled slab panel on the existing GA." if labels is not None
+                                          else "Enclosed by beams on the existing GA.", "source": "drawing"}
         count += len(region)
-    return count
+    return unlabelled
+
+
+def _off_grid_beams(stray: list, g) -> list:
+    """The beams drawn off the grid, described in grid terms, from the straight runs on beam layers that missed
+    it: a beam's two edge lines are one beam; a row of short, equal, closely spaced lines is a railing or a
+    hatch, not beams; a run under 1.2 m is the jog of a stepped beam. [(orient, pos, lo, hi, text)]"""
+    out = []
+    for orient in ("V", "H"):
+        runs = sorted((pos, lo, hi) for o, pos, lo, hi in stray if o == orient)
+        # a row of short equal lines at a close, even pitch (balusters, a hatch)
+        pattern: set = set()
+        for n, (pos, lo, hi) in enumerate(runs):
+            row = [m for m, (p2, l2, h2) in enumerate(runs)
+                   if abs(p2 - pos) < 2000 and abs((h2 - l2) - (hi - lo)) < 0.1 * (hi - lo) and abs(l2 - lo) < 300]
+            if len(row) >= 5:
+                pattern.update(row)
+        merged: list = []
+        for n, (pos, lo, hi) in enumerate(runs):
+            if n in pattern:
+                continue
+            for m in merged:                            # the other edge line of the same beam
+                if abs(m[0] - pos) <= 350 and lo < m[2] + 200 and hi > m[1] - 200:
+                    m[0], m[1], m[2], m[3] = (m[0] * m[3] + pos) / (m[3] + 1), min(m[1], lo), max(m[2], hi), m[3] + 1
+                    break
+            else:
+                merged.append([pos, lo, hi, 1])
+        axes, across = (g.v, g.h) if orient == "V" else (g.h, g.v)
+        for pos, lo, hi, _n in merged:
+            if hi - lo < 1200:
+                continue
+            near = min(axes, key=lambda a: abs(a.pos - pos))
+            d = pos - near.pos
+            side = ("right of" if d > 0 else "left of") if orient == "V" else ("above" if d > 0 else "below")
+            a = min(across, key=lambda x: abs(x.pos - lo))
+            b = min(across, key=lambda x: abs(x.pos - hi))
+            where = f"{abs(d):.0f} mm {side} grid {near.label}, from {a.label} to {b.label}" if a.label != b.label \
+                else f"{abs(d):.0f} mm {side} grid {near.label}, near {a.label}"
+            out.append((orient, round(pos), round(lo), round(hi), f"a {(hi - lo) / 1000:.1f} m beam {where}"))
+    return out
 
 
 def import_levels(project) -> dict:
@@ -131,6 +195,9 @@ def import_levels(project) -> dict:
     g = project.grid
     sheet = project.sheet
     report = {"levels": [], "off_grid_columns": 0, "off_grid_beams": 0}
+    for lv in project.levels:
+        lv.ga.openings = {}                     # the stairs read below are the drawing's, not an earlier import's
+    project._facts = {}
     for lv in project.levels:
         plan = lv.plan
         sx, sy = project.shifts.get(plan.id, (0.0, 0.0))
@@ -153,7 +220,7 @@ def import_levels(project) -> dict:
             ga.columns.setdefault(ref, {"reason": "Drawn on the existing GA.", "source": "drawing"})
         # beams: every straight run on a beam layer, onto the grid segments it covers
         cover: dict = {}
-        off_b = 0
+        stray: list = []                        # straight runs off the grid: (orient, pos, lo, hi)
         for e in sheet.entities_in(plan, {"beam"}):
             if e.kind not in ("LINE", "LWPOLYLINE", "POLYLINE") or len(e.points) < 2:
                 continue
@@ -168,10 +235,10 @@ def import_levels(project) -> dict:
                 if abs(x2 - x1) <= 0.03 * length:                    # along a vertical grid line
                     x = (x1 + x2) / 2
                     k = min(range(len(g.v)), key=lambda i: abs(g.v[i].pos - x))
-                    if abs(g.v[k].pos - x) > SNAP_BEAM_MM:
-                        off_b += 1
-                        continue
                     lo, hi = sorted((y1, y2))
+                    if abs(g.v[k].pos - x) > SNAP_BEAM_MM:
+                        stray.append(("V", x, lo, hi))
+                        continue
                     for j in range(len(g.h) - 1):
                         a, b = g.h[j].pos, g.h[j + 1].pos
                         key = ("V", k, j)
@@ -179,16 +246,18 @@ def import_levels(project) -> dict:
                 elif abs(y2 - y1) <= 0.03 * length:                  # along a horizontal grid line
                     y = (y1 + y2) / 2
                     k = min(range(len(g.h)), key=lambda j: abs(g.h[j].pos - y))
-                    if abs(g.h[k].pos - y) > SNAP_BEAM_MM:
-                        off_b += 1
-                        continue
                     lo, hi = sorted((x1, x2))
+                    if abs(g.h[k].pos - y) > SNAP_BEAM_MM:
+                        stray.append(("H", y, lo, hi))
+                        continue
                     for i in range(len(g.v) - 1):
                         a, b = g.v[i].pos, g.v[i + 1].pos
                         key = ("H", k, i)
                         cover[key] = cover.get(key, 0.0) + max(0.0, min(hi, b) - max(lo, a)) / (b - a)
                 else:
-                    off_b += 1
+                    pass                                              # a sloping line: not a beam Studio can hold
+        off_beams = _off_grid_beams(stray, g)
+        off_b = len(off_beams)
         for (orient, k, n), frac in cover.items():
             if frac < 0.6:
                 continue
@@ -198,9 +267,9 @@ def import_levels(project) -> dict:
         # slabs: bays with a beam on every side, unless marked as a void
         voids = []
         for layer, x, y, text, _h, _r in sheet.linework.texts:
-            if re.search(r"\bVOID\b|\bOPEN(ING)?\b|\bSTAIR", text, re.I) and sheet._inside(plan, (x, y, x, y), margin=0.0):
+            if re.search(r"\bVOID\b|\bOPEN(ING)?\b|\bSTAIR|\bSTRS\b", text, re.I) and sheet._inside(plan, (x, y, x, y), margin=0.0):
                 lx, ly = sheet.to_local(plan, x, y)
-                voids.append((lx + sx, ly + sy))
+                voids.append((lx + sx, ly + sy, "stair" if re.search(r"STAIR|STRS", text, re.I) else "void"))
         # the drafting sign for an opening: an X of two diagonals across it
         crosses = []
         for layer, pts in sheet.linework.paths:
@@ -214,13 +283,40 @@ def import_levels(project) -> dict:
                                         max(pts[0][0], pts[1][0]), max(pts[0][1], pts[1][1])), margin=0.0):
                 continue
             crosses.append(((x1 + sx, y1 + sy), (x2 + sx, y2 + sy)))
-        slabs = _enclosed_bays(g, ga, voids, crosses)
+        # the GA's panel labels ("PANEL 3", or a panel mark on a slab-label layer): where it labels its panels,
+        # only a labelled area is slab (a pergola or a light well framed by beams is not)
+        labels = []
+        for layer, x, y, text, h, _r in sheet.linework.texts:
+            t = " ".join(text.split())
+            is_label = re.search(r"\bPANEL\b", t, re.I) or (
+                sheet.layer_class.get(layer) == "slab_label" and re.fullmatch(r"[A-Z]{1,3}-?\d{1,3}[A-Z]?", t, re.I))
+            if is_label and sheet._inside(plan, (x, y, x, y), margin=0.0):
+                lx, ly = sheet.to_local(plan, x + 0.5 * h, y)    # on its baseline, by its first letter (labels
+                labels.append((lx + sx, ly + sy))                  # are often written right up to a grid line)
+                lx, ly = sheet.to_local(plan, x + 0.5 * h, y + 0.5 * h)
+                labels.append((lx + sx, ly + sy))
+        unlabelled = _enclosed_bays(g, ga, voids, crosses, labels if len(labels) >= 2 else None)
+        # stairs drawn on a stair layer: the bays they fill are the stairwell, not slab
+        for x0, y0, x1, y1 in project.facts(plan).stairs:
+            for i in range(len(g.v) - 1):
+                for j in range(len(g.h) - 1):
+                    bx0, bx1, by0, by1 = g.v[i].pos, g.v[i + 1].pos, g.h[j].pos, g.h[j + 1].pos
+                    over = max(0.0, min(x1, bx1) - max(x0, bx0)) * max(0.0, min(y1, by1) - max(y0, by0))
+                    if over >= 0.4 * (bx1 - bx0) * (by1 - by0):
+                        name = g.bay_name(i, j)
+                        ga.slabs.pop(name, None)
+                        ga.openings[name] = {"kind": "stair", "reason": "A staircase is drawn here on the existing GA.",
+                                             "source": "drawing"}
         if ga.is_roof and not sheet.entities_in(plan, {"slab", "slab_label"}):
             ga.slabs.clear()                    # a roof GA with no slab drawn on it: ring beams under trusses
-            slabs = 0
+            ga.openings.clear()
         ga.notes = "Read from the existing GA drawing."
         lv.ga = ga
-        report["levels"].append({"name": lv.ga.name, "columns": len(ga.columns), "beam_segments": len(ga.beams), "slab_bays": slabs})
+        kinds = [o["kind"] for o in ga.openings.values()]
+        report["levels"].append({"name": lv.ga.name, "columns": len(ga.columns), "beam_segments": len(ga.beams),
+                                 "slab_bays": len(ga.slabs), "void_bays": kinds.count("void"), "stair_bays": kinds.count("stair"),
+                                 "unlabelled_areas": unlabelled, "off_grid": [o[4] for o in off_beams]})
         report["off_grid_columns"] += off
         report["off_grid_beams"] += off_b
+    project._facts = {}                         # stairs marked only by text now count as stair zones
     return report

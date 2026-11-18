@@ -58,6 +58,7 @@ class DesignBasis:
     storey_height: float = 3.0              # m, floor to floor, every storey unless overridden
     storey_heights: list = field(default_factory=list)
     foundation_depth: float = 1.2           # m below the ground floor
+    ground_above_ngl: float = 0.6           # m, the ground floor (DPC) above natural ground (drawn levels)
     concrete_density: float = 24.0          # kN/m³
     finishes: float = 1.2                   # kN/m²
     partitions: float = 1.0
@@ -66,6 +67,8 @@ class DesignBasis:
     roof_imposed: float = 0.75
     wall_load: float = 3.0                  # kN per m² of wall face (225 sandcrete block, plastered)
     bearing: float = 150.0                  # kN/m², allowable, for foundations
+    pile_dia: float = 450.0                 # mm, bored piles (if the foundation needs them)
+    pile_capacity: float = 600.0            # kN, the working load of one pile, from the site investigation
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -174,10 +177,13 @@ def build_model(project, basis: DesignBasis) -> dict:
                                     "section": b["section"], "from": g.ref(*p_), "to": g.ref(*q)})
                     beam_member_of.setdefault((k, key), []).append(mid)
                     mine.append(mid)
-            if mine and not b.get("cont_a", True):
-                releases.append((mine[0], "START"))
-            if mine and not b.get("cont_b", True):
-                releases.append((mine[-1], "END"))
+            if b.get("cantilever"):
+                pass                                  # a cantilever is held fixed at its root (a pin would be a mechanism)
+            else:
+                if mine and not b.get("cont_a", True):
+                    releases.append((mine[0], "START"))
+                if mine and not b.get("cont_b", True):
+                    releases.append((mine[-1], "END"))
         # the slab: a plate in every mesh cell of every bay that has slab
         for s_ in r["slabs"]:
             t = s_["thickness"] / 1000

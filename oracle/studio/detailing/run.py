@@ -1,8 +1,9 @@
 """Oracle Studio — Detail Drawings Run
 
 Purpose:
-    Produces the five detail drawings from the GA and its BS 8110 design, in the order a detailer works:
-    footings (whose depth the columns need), foundations, columns, beams, slabs, staircases. Writes the DXF
+    Produces the drawing set from the GA and its BS 8110 design, in the order a detailer works: footings (whose
+    depth the columns need), foundations, columns, beams, slabs, staircases, the general arrangement of every
+    level, and last the starter pages (drawing list and general note), once every sheet is counted. Writes the DXF
     drawings, their bar bending schedules (CSV) and a manifest to projects/details/<drawing>/, renders sheet
     previews on demand, and packs everything into one ZIP.
 
@@ -28,15 +29,26 @@ from pathlib import Path
 from typing import Callable, Optional
 
 STAGES = ["Checking the design is current", "Designing the footings", "Foundation details", "Column details",
-          "Beam details", "Slab design and details", "Staircase design and details", "Packing the drawings"]
+          "Beam details", "Slab design and details", "Staircase design and details", "General arrangement drawings",
+          "Drawing list and general note", "Packing the drawings"]
 
-DRAWINGS = [                                    # key, number, title, drawing scale (for previews)
+DRAWINGS = [                                    # key, number, title, drawing scale (for previews), in the set's order
+    ("starter", "S-001", "Drawing list and general note", 50),
     ("foundations", "S-101", "Foundation details", 50),
     ("columns", "S-301", "Column details", 50),
-    ("beams", "S-201", "Beam details", 50),
-    ("slabs", "S-401", "Slab details", 100),
     ("stairs", "S-501", "Staircase details", 50),
+    ("ga", "S-010", "General arrangement", 50),
+    ("slabs", "S-401", "Slab details", 100),
+    ("beams", "S-201", "Beam details", 50),
 ]
+
+LIST_NAMES = {                                  # how the drawing list names each drawing (the office's wording)
+    "foundations": "FOUNDATION LAYOUT & SECTIONS",
+    "columns": "COLUMN REINFORCEMENT DETAILS & SECTIONS",
+    "stairs": "STAIRCASE LAYOUT, REINFORCEMENT DETAILS & SECTIONS",
+    "slabs": "SLAB REINFORCEMENT DETAILS & SECTIONS",
+    "beams": "BEAM REINFORCEMENT DETAILS & SECTIONS",
+}
 
 
 class DetailError(Exception):
@@ -68,11 +80,14 @@ def stale(project, results: Optional[dict]) -> Optional[str]:
 
 
 def run(project, results: dict, basis, progress: Optional[Callable] = None, out_dir: Optional[Path] = None) -> dict:
+    from .arrangement import detail_ga
     from .beam import detail_beams
     from .column import detail_columns
-    from .foundation import design_all_pads, detail_foundations
+    from .foundation import detail_foundations
+    from .foundation_design import design_foundations
     from .slab import detail_slabs
     from .stair import detail_stairs
+    from .starter import detail_starter
 
     def step(i, detail=""):
         if progress:
@@ -87,10 +102,11 @@ def run(project, results: dict, basis, progress: Optional[Callable] = None, out_
     for old in out_dir.glob("*.png"):               # previews of an earlier run
         old.unlink()
     step(1)
-    pads = design_all_pads(project, results, basis)
+    fd = design_foundations(project, results, basis)
+    pads = fd.pads
     made = {}
     step(2)
-    made["foundations"] = detail_foundations(project, results, basis, out_dir, pads=pads)
+    made["foundations"] = detail_foundations(project, results, basis, out_dir, pads=pads, fd=fd)
     step(3)
     made["columns"] = detail_columns(project, results, basis, out_dir, pads=pads)
     step(4)
@@ -100,12 +116,25 @@ def run(project, results: dict, basis, progress: Optional[Callable] = None, out_
     step(6)
     made["stairs"] = detail_stairs(project, results, basis, out_dir)
     step(7)
+    made["ga"] = detail_ga(project, results, basis, out_dir)
+    step(8)
+    numbers = {key: number for key, number, _t, _s in DRAWINGS}
+    entries = []
+    for key, number, _title, _scale in DRAWINGS:
+        if key == "starter":
+            continue
+        if key == "ga":
+            entries += [(f"{name.upper()} GENERAL ARRANGEMENT", number, 1) for name in made["ga"]["levels"]]
+        else:
+            entries.append((LIST_NAMES[key], numbers[key], made[key]["sheets"]))
+    made["starter"] = detail_starter(project, entries, out_dir)
+    step(9)
     drawings = []
     for key, number, title, scale in DRAWINGS:
         m = made[key]
-        extra = {k: m[k] for k in ("types", "panels", "stairs") if k in m}
+        extra = {k: m[k] for k in ("types", "panels", "stairs", "levels", "rows") if k in m}
         drawings.append({"key": key, "number": number, "title": title, "scale": scale, "dxf": Path(m["dxf"]).name,
-                         "csv": Path(m["csv"]).name, "sheets": m["sheets"], "bars": m["bars"],
+                         "csv": Path(m["csv"]).name if m.get("csv") else None, "sheets": m["sheets"], "bars": m["bars"],
                          "mass": {str(k): v for k, v in m["mass"].items()},
                          "total_kg": round(sum(m["mass"].values()), 1), "notes": list(m.get("notes", []))[:40],
                          **_json_safe(extra)})
@@ -126,7 +155,8 @@ def _zip(project, out_dir: Path, manifest: dict) -> Path:
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         for d in manifest["drawings"]:
             for name in (d["dxf"], d["csv"]):
-                zf.write(out_dir / name, name)
+                if name:
+                    zf.write(out_dir / name, name)
     return z
 
 
@@ -155,6 +185,59 @@ def preview(project, key: str, sheet: int) -> Path:
     if not png.exists() or png.stat().st_mtime < dxf.stat().st_mtime:
         render_sheets(dxf, d["scale"], d["sheets"], out_dir, pick=[sheet])
     return png
+
+
+def apply_info(project) -> int:
+    """Puts the project's title block details (Details step) into the drawings already made, without remaking
+    them: every sheet's title block is rewritten, the previews redrawn when next viewed, the ZIP rebuilt."""
+    from .sheet import apply_title_block
+    manifest = load_manifest(project)
+    if not manifest:
+        return 0
+    out_dir = details_dir(project)
+    n = 0
+    for d in manifest["drawings"]:
+        path = out_dir / d["dxf"]
+        if path.exists():
+            n += apply_title_block(path, getattr(project, "info", {}) or {}, project.sheet.source.stem)
+    for old in out_dir.glob("*.png"):
+        old.unlink()
+    _zip(project, out_dir, manifest)
+    return n
+
+
+def pdf_name(d: dict) -> str:
+    return Path(d["dxf"]).stem + ".pdf"
+
+
+def set_pdf_path(project) -> Path:
+    return details_dir(project) / f"{project.sheet.source.stem} - drawing set.pdf"
+
+
+def plot(project, key: Optional[str] = None, progress: Optional[Callable] = None) -> Path:
+    """The plotted PDF of one drawing (`key`) or of the whole set, ready to print: made from the DXF the first time
+    it is asked for (and again when the drawings are remade), every sheet an A3 page."""
+    from .preview import plot_pdfs
+    manifest = load_manifest(project)
+    if not manifest:
+        raise DetailError("Make the detail drawings first.")
+    out_dir = details_dir(project)
+    drawings = manifest["drawings"]
+    if key:
+        drawings = [d for d in drawings if d["key"] == key]
+        if not drawings:
+            raise DetailError("No such drawing.")
+    target = out_dir / pdf_name(drawings[0]) if key else set_pdf_path(project)
+    newest = max((out_dir / d["dxf"]).stat().st_mtime for d in drawings)
+    if target.exists() and target.stat().st_mtime >= newest:
+        return target
+    jobs = [(out_dir / d["dxf"], out_dir / pdf_name(d)) for d in drawings]
+
+    def tick(done, total):
+        if progress:
+            progress(f"Plotting sheet {done} of {total}", "")
+    plot_pdfs(jobs, set_pdf=None if key else target, progress=tick)
+    return target
 
 
 def zip_path(project) -> Path:

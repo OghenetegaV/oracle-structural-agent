@@ -182,7 +182,7 @@ class LevelNamer:
             add(f"BASEMENT:{m.group(2) or 1}", 0.9, "keyword")
         if re.search(r"\b(MEZZANINE|MEZZ|MEZ)\b", s):
             add("MEZZANINE", 0.9, "keyword")
-        if re.search(r"\b(PENTHOUSE|PENT HOUSE)\b", s):
+        if re.search(r"\b(PENTHOUSE|PENT HOUSE|PENT (FLOOR|FLR|LEVEL|STOREY|STORY))\b", s):
             add("PENTHOUSE", 0.9, "keyword")
         elif re.search(r"\bPH\b", s):
             add("PENTHOUSE", 0.6, "abbreviation")

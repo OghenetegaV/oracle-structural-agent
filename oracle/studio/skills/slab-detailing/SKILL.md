@@ -7,6 +7,8 @@ description: How Oracle Studio designs and details suspended reinforced concrete
 
 Implemented in `oracle/studio/detailing/slab.py`. The panels come from the GA. Each panel is a rectangle of bays bounded by beams, with its short span lx, its long span ly and its thickness. The slabs are designed here, not in STAAD: STAAD carries the slab loads onto the beams (Table 3.15), and the slab moments come from the BS 8110 coefficients.
 
+**Shared rules.** This drawing also follows the detailing-conventions skill (`oracle/studio/skills/detailing-conventions/SKILL.md`): drawn full size, no bar longer than 11.5 m (longer runs lapped), identical bars share one mark and one callout line with the summed count, callouts clear of axes, beams and one another, sections only at the critical places and showing what is attached, and every cut marked.
+
 ## Loads
 
 - **What each panel is used for.** Each bay of slab takes its use from the room names on the architectural plan of the floor it carries (the plan above the framing level): "Bedroom", "Dormitory" → bedrooms; "Bath", "WC", "Conv." → toilets; "Corridor", "Foyer", "Lobby", "Porch", a stair → circulation; "Common room", "Lounge", "Kitchen", "Laundry" → communal; "Office", "Porter" → offices; "Store" → stores; "Plant", "Tank" → plant. A room's name is written once, so a bay with no name in it takes the nearest name that can be seen from its centre without crossing a wall on the plan (within 12 m); the GA marks these "nearby" so the engineer can check them. The engineer can set any panel's use on the GA step, and that choice wins. A panel with several uses is designed for the heaviest, and the GA says so. A panel with no room name takes the design basis imposed load; a roof slab takes the roof's.
@@ -73,7 +75,7 @@ Free edges are reported: the GA should put a beam there. Where two panels of an 
 
 ## Bars (Standard Method of Detailing)
 
-- **Stock lengths.** Bars come 12 m long. A run longer than that is made of equal lengths lapped a full tension lap (Table 3.27) at each joint; the schedule counts every length and the plan shows each lap.
+- **Lengths.** No bar is longer than 11.5 m. A longer run is made of equal lengths lapped a full tension lap (Table 3.27) at each joint; the schedule counts every length and the plan shows each lap. A bar bent up at an edge beam keeps its bend on the end length only; its lengths are separate marks, drawn side by side at the lap.
 - **Bottom bars** run the full panel. Where the edge is continuous, they end 12φ past the centre line of the support, so bars from the next panel overlap them over the beam. At a discontinuous edge they run to the far face of the edge beam, less cover. All are straight (shape 00).
 - **Top bars over continuous edges** are designed for the larger support moment of the two panels. They extend 0.3·lx past the beam face on both sides, taking the larger lx of the two panels so the bar is symmetrical. They are straight, on chairs (shape 00).
 - **At an edge beam the bottom bars are bent up and returned along the top** (the office's detail): they run to the far face of the beam less cover, up (h − 2c − φ, at least 12φ), and back along the top 0.1 lx beyond the beam face. This gives the top steel at the discontinuous edge (the full bottom steel, more than the half cl 3.12.10.3.2 asks for), so there are no separate edge L-bars, and no separate corner mats (the office does not detail them). BS 8666 shape 99; the schedule sketches it with its lengths.
@@ -98,7 +100,11 @@ This follows the office's own sample, `sample_details_dwg/slab-reinforcement-det
   - the **count in brackets** `(24)` beside the span line;
   - the span line runs on past the slab edge as the leader to the **label** `24Y12-25-200-(B1)` (count, size, mark, spacing, layer), in `isocp.shx` at width 0.8, rotated along the span line.
   - Labels go to the nearer edge band, and each span line is placed along its bar where its label clears the others. If that band is full, the label goes to the opposite edge and the span line crosses the plan, as the office does.
+  - **Clear of axes and beams.** A span line and its label never run on a grid axis or along a beam: they keep at least half the beam width + 2 mm (on paper) off every axis. They also keep off the section marks.
+- **One mark for identical bars.** The same bar in any panel (size, shape, lengths, spacing, layer) is one mark.
+- **Shared span lines.** Sets of the same mark that one span line can cross share it, as the office draws them. Each set keeps its arrows, dot and own count `(9)`, and the one label gives the sum, e.g. `56Y12-21-175-(T1)`.
 - **Runs, not panels.** Identical top bars along one beam line are one set: one bar, one label, taking the longest bar of the run.
+- **Section marks on the plan.** Where sections A-A and B-B are cut, a short thick grey bar lies on the cut line beyond each end of the section, with the letter beside it. At the slab edge they sit in the label band, which keeps that place free.
 - **Sections A-A and B-B, 1:50**, through the bay column and row with the most slab, up to three bays from the edge:
   - slab and beams in outline, with grid bubbles and dimensions;
   - bars along the cut as lines, labelled on a leader;

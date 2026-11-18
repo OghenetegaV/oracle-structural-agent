@@ -7,11 +7,11 @@ const D = { state: null, level: 0, tab: "beams", sel: null, saveTimer: null, run
 const BASIS_FIELDS = [
   ["Materials", [["fcu", "Concrete fcu", "N/mm²"], ["fy", "Main bars fy", "N/mm²"], ["fyv", "Links fyv", "N/mm²"]]],
   ["Cover to links", [["cover_slab", "Slabs", "mm"], ["cover_beam", "Beams", "mm"], ["cover_column", "Columns", "mm"], ["cover_foundation", "Foundations", "mm"]]],
-  ["Heights", [["storey_height", "Floor to floor", "m"], ["foundation_depth", "Foundation below ground floor", "m"]]],
+  ["Heights", [["storey_height", "Floor to floor", "m"], ["foundation_depth", "Foundation below ground floor", "m"], ["ground_above_ngl", "Ground floor (DPC) above natural ground", "m"]]],
   ["Loads", [["finishes", "Floor finishes", "kN/m²"], ["partitions", "Light partitions", "kN/m²"], ["imposed", "Imposed (floors)", "kN/m²"],
     ["roof_dead", "Roof dead", "kN/m²"], ["roof_imposed", "Roof imposed", "kN/m²"], ["wall_load", "Walls (225 block, per m² face)", "kN/m²"],
     ["concrete_density", "Concrete density", "kN/m³"]]],
-  ["Soil", [["bearing", "Allowable bearing pressure", "kN/m²"]]],
+  ["Soil", [["bearing", "Allowable bearing pressure", "kN/m²"], ["pile_dia", "Pile diameter (if piled)", "mm"], ["pile_capacity", "Working load of one pile (site investigation)", "kN"]]],
 ];
 
 async function renderDesign() {
@@ -106,7 +106,7 @@ function drawDesignMain(progress) {
   const engine = staad.engine ? `<span class="count ok">STAAD.Pro found</span>` : `<span class="count err">STAAD.Pro not found</span>`;
   let h = `<div class="design-head">
       <div><h1>Analysis and design</h1>
-        <p class="muted">STAAD.Pro analyses the whole frame; Oracle designs every beam and column to BS 8110 from its results. ${engine}</p></div>
+        <p class="muted">STAAD.Pro analyses the whole frame; Oracle designs every beam, column, slab, footing and stair to BS 8110 from its results. ${engine}</p></div>
       <div class="design-actions">
         <span class="small muted">After every design the GA takes the sizes it needs (standard sections), and Oracle analyses again until nothing changes.</span>
         <div class="row-btns">
@@ -136,7 +136,7 @@ function drawDesignMain(progress) {
       </div></div>`).join("")}</div>`;
   if (c.failed) h += `<div class="card d-warn"><b>${c.failed} member${c.failed === 1 ? "" : "s"} fail.</b> Each has a suggested size. <button class="btn small" id="dApply">Use the suggested sizes</button> then re-run. (These are members with no standard section that works; see their calculations.)</div>`;
   h += `<div class="d-tabs">${r.levels.map((l, k) => `<button class="${k === D.level ? "active" : ""}" data-lv="${k}">${esc(l.name)}</button>`).join("")}
-    <span class="sep"></span>${["beams", "columns"].map((t) => `<button class="${t === D.tab ? "active" : ""}" data-tab="${t}">${t === "beams" ? "Beams" : "Columns"}</button>`).join("")}
+    <span class="sep"></span>${Object.entries(D_TABS).map(([t, name]) => `<button class="${t === D.tab ? "active" : ""}" data-tab="${t}">${name}</button>`).join("")}
     <span class="muted small" style="margin-left:auto">Ran ${new Date(r.ran).toLocaleString("en-GB")}</span></div>`;
   const L = r.levels[D.level] || r.levels[0];
   if (D.tab === "beams") {
@@ -146,6 +146,8 @@ function drawDesignMain(progress) {
         <td>${b.forces.m_start} / ${b.forces.m_span} / ${b.forces.m_end}</td><td>${b.forces.v}</td>
         <td>${b.top_start ? b.top_start.text : "—"}</td><td>${b.bottom ? b.bottom.text : "—"}</td><td>${b.top_end ? b.top_end.text : "—"}</td>
         <td>${b.links ? `R${b.links.dia}@${b.links.spacing}` : "—"}</td><td>${statusChip(b.ok, b.ratio)}</td></tr>`).join("")}</tbody></table></div>`;
+  } else if (D.tab !== "columns") {
+    h += elementTable(r, D.tab);
   } else {
     h += `<div class="d-table-wrap"><table class="sched d-table"><thead><tr><th>Mark</th><th>Grid</th><th>Size</th><th>N (kN)</th><th>Mx / My (kNm)</th><th>Bars</th><th>Links</th><th>Status</th></tr></thead><tbody>
       ${L.columns.map((c2) => `<tr data-id="${c2.id}" class="${D.sel === c2.id ? "sel" : ""}${c2.ok ? "" : " bad"}"><td><b>${c2.id}</b></td><td>${esc(c2.ref)}</td>
@@ -158,13 +160,93 @@ function drawDesignMain(progress) {
   $$(".d-tabs [data-lv]", el).forEach((b) => b.onclick = () => { D.level = +b.dataset.lv; D.sel = null; drawDesignMain(); drawCalc(); });
   $$(".d-tabs [data-tab]", el).forEach((b) => b.onclick = () => { D.tab = b.dataset.tab; D.sel = null; drawDesignMain(); drawCalc(); });
   $$(".d-table tbody tr", el).forEach((tr) => tr.onclick = () => { D.sel = tr.dataset.id; drawDesignMain(); drawCalc(); });
+  if ($("#fndSystem")) $("#fndSystem").onchange = () => chooseFoundation($("#fndSystem").value);
   drawCalc();
+}
+
+const D_TABS = { beams: "Beams", columns: "Columns", slabs: "Slabs", footings: "Foundations", stairs: "Staircases" };
+
+/* The slabs, footings and stairs: designed with the frame (BS 8110), detailed on the Details step. */
+function elementItems(r, tab) {
+  const E = r.elements || {};
+  if (tab === "slabs") return ((E.slabs || []).find((s) => s.level === D.level) || { panels: [] }).panels.map((x) => ({ ...x, _id: x.id }));
+  if (tab === "footings") return (E.footings || []).map((x) => ({ ...x, _id: x.ref }));
+  if (tab === "stairs") return (E.stairs || []).map((x) => ({ ...x, _id: x.type }));
+  return [];
+}
+
+function okChip(ok) { return ok ? `<span class="count ok">✓ passes</span>` : `<span class="count err">✗ check</span>`; }
+
+function elementTable(r, tab) {
+  const items = elementItems(r, tab);
+  if (!r.elements) return `<div class="card d-empty"><p class="muted">Re-run the analysis and design to design the slabs, footings and stairs with the frame.</p></div>`;
+  if (!items.length) return `<div class="card d-empty"><p class="muted">${tab === "slabs" ? "No slab on this level." : tab === "stairs" ? "No stair zones on the plans under a floor." : "No footings."}</p></div>`;
+  const row = (x, cells) => `<tr data-id="${esc(x._id)}" class="${D.sel === x._id ? "sel" : ""}${x.ok ? "" : " bad"}">${cells}</tr>`;
+  let head, body;
+  if (tab === "slabs") {
+    head = "<th>Panel</th><th>Use</th><th>qk</th><th>lx × ly (m)</th><th>h</th><th>Case</th><th>From</th><th>Msx / Msy (kNm/m)</th><th>Short span</th><th>Long span</th><th>Span/d (allowed)</th><th>Status</th>";
+    body = items.map((x) => row(x, `<td><b>${esc(x.id)}</b></td><td>${esc(x.use || "")}</td><td>${x.qk}</td><td>${(x.lx / 1000).toFixed(2)} × ${(x.ly / 1000).toFixed(2)}</td>
+      <td>${x.h}</td><td>${esc(String(x.case))}</td><td>${x.method === "plates" ? "STAAD plates" : x.case === "1-way" ? "Table 3.12" : "Table 3.14"}</td>
+      <td>${x.msx} / ${x.msy}</td><td>${esc(x.b1)}</td><td>${esc(x.b2)}</td><td>${x.deflection[0]} (${x.deflection[1]})</td><td>${okChip(x.ok)}</td>`)).join("");
+  } else if (tab === "footings") {
+    head = "<th>Footing</th><th>Kind</th><th>Under</th><th>Size (mm)</th><th>Depth</th><th>Bars</th><th>Pressure</th><th>Status</th>";
+    body = items.map((x) => row(x, `<td><b>${esc(x.ref)}</b>${x.type && x.type !== x.ref ? ` <span class="muted small">${esc(x.type)}</span>` : ""}</td>
+      <td class="small">${esc(x.kind || "pad")}</td><td class="small muted">${esc(x.under || x.ref)}</td><td>${esc(x.size || `${x.B} × ${x.B}`)}</td>
+      <td>${x.h}</td><td class="small">${esc(x.bars)}</td><td>${x.kind === "pile cap" ? `${x.p_serv} kN` : `${x.p_serv} kN/m²`}</td><td>${okChip(x.ok)}</td>`)).join("");
+  } else {
+    head = "<th>Type</th><th>Stair</th><th>Scheme</th><th>No.</th><th>At</th><th>Risers</th><th>Going</th><th>Pitch</th><th>Waist</th><th>Span L</th><th>M (kNm/m)</th><th>Main</th><th>Top</th><th>Distribution</th><th>Status</th>";
+    body = items.map((x) => row(x, `<td><b>${esc(x.type)}</b></td><td class="small">${esc(x.kind || "dog-leg")}</td>
+      <td class="small muted">${esc(STAIR_SCHEMES[x.scheme] || x.scheme || "")}</td><td>${x.count}</td><td class="muted small">${esc(x.at.join("; "))}</td>
+      <td>${x.risers} × ${x.R}</td><td>${x.G}</td><td>${x.pitch}°</td><td>${x.waist}</td><td>${x.L}</td><td>${x.M}</td>
+      <td>${esc(x.main)}</td><td>${esc(x.top)}</td><td>${esc(x.dist)}</td><td>${okChip(x.ok)}</td>`)).join("");
+  }
+  const fnd = tab === "footings" ? foundationCard(r) : "";
+  return `${fnd}<div class="d-table-wrap"><table class="sched d-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+const FOUNDATION_NAMES = { pads: "Pads and strip footings", raft: "A raft", piles: "Piles with pile caps" };
+
+/* The foundation system: what Studio chose and why, and the engineer's choice. */
+function foundationCard(r) {
+  const F = (r.elements || {}).foundation;
+  if (!F) return "";
+  const opts = (F.systems || []).map((o) => `<option value="${esc(o.key)}" ${o.key === F.choice ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+  const notes = (F.notes || []).map((n) => `<div class="issue warning"><span class="ic">!</span><div class="m">${esc(n)}</div></div>`).join("");
+  return `<div class="card" style="margin-bottom:10px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <b>${esc(FOUNDATION_NAMES[F.system] || F.system)}</b><span class="muted small">${F.chosen_by === "engineer" ? "your choice" : "chosen by Studio"}</span>
+      <select id="fndSystem" style="margin-left:auto">${opts}</select></div>
+    <ol class="calc small" style="margin:8px 0 0">${(F.calc || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ol>${notes}</div>`;
+}
+
+async function chooseFoundation(system) {
+  try {
+    const r = await api("POST", "/api/design/decide", { key: "foundation", choice: system });
+    if (r.results && D.state) D.state.results = r.results;
+    setSnap(r);
+    const got = r.results && r.results.elements && r.results.elements.foundation;
+    toast(`Foundation redesigned: ${FOUNDATION_NAMES[got ? got.system : system] || system}. Make the details again to draw it.`);
+    D.sel = null;
+    drawDesignMain(); drawCalc();
+  } catch (e) { toast(e.message, true); }
 }
 
 function drawCalc() {
   const box = $("#calcPanel"), r = D.state && D.state.results;
   if (!r || !D.sel) {
-    box.innerHTML = `<div class="empty-d muted">Click a beam or column to see its design calculation, clause by clause.</div>`;
+    box.innerHTML = `<div class="empty-d muted">Click a beam, column, slab panel, footing or stair to see its design calculation, clause by clause.</div>`;
+    return;
+  }
+  if (!["beams", "columns"].includes(D.tab)) {
+    const it = elementItems(r, D.tab).find((x) => x._id === D.sel);
+    if (!it) { box.innerHTML = ""; return; }
+    const kind = D.tab === "footings" ? ({ pad: "Pad footing", combined: "Combined footing", strip: "Strip footing", raft: "Raft",
+      "pile cap": "Pile cap" }[it.kind] || "Footing") : { slabs: "Slab panel", stairs: "Staircase" }[D.tab];
+    let h2 = `<div class="kind">${kind} design · BS 8110</div><h2>${esc(kind)} ${esc(it._id)}</h2>`;
+    if (D.tab === "stairs") h2 += stairPanel(it);
+    h2 += `<ol class="calc">${(it.calc || []).map((l) => `<li class="${l.startsWith("    ") ? "provide" : ""}">${esc(l.trim())}</li>`).join("")}</ol>`;
+    if ((it.problems || []).length) h2 += it.problems.map((q) => `<div class="issue error"><span class="ic">!</span><div class="m">${esc(q)}</div></div>`).join("");
+    box.innerHTML = h2;
+    if ($("#stairScheme")) $("#stairScheme").onchange = () => chooseScheme(it, $("#stairScheme").value);
     return;
   }
   const L = r.levels[D.level];
@@ -182,6 +264,32 @@ function drawCalc() {
     try { setSnap(await api("POST", "/api/ga/edit", { level: lv, op: "size", key: item.key, section: item.suggest })); toast("Size changed in the GA. Re-run to check it."); }
     catch (e) { toast(e.message, true); }
   };
+}
+
+const STAIR_SCHEMES = { along: "Flights span along", landings_across: "Landings span across", across: "Flights span across",
+  cantilever: "Cantilever steps" };
+
+/* A stair: what was read from the plan, the scheme it is designed in (the engineer can change it), each flight. */
+function stairPanel(it) {
+  if (it.spiral) return `<p class="muted">A spiral or helical stair: BS 8110 has no method for it. Design it as a space structure, or use a precast or steel spiral stair.</p>`;
+  const opts = (it.schemes || []).map((o) => `<option value="${esc(o.key)}" ${o.key === it.scheme ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+  const fl = (it.flights || []).map((f) => `<tr><td>${f.n}</td><td>${f.risers}</td><td>${f.width}</td><td>${esc(f.foot)} → ${esc(f.head)}</td>
+    <td>${esc(f.span)}</td><td>${f.L}</td><td>${f.M}</td><td>${esc(f.main)}</td><td>${f.ok ? "✓" : "✗"}</td></tr>`).join("");
+  const ld = (it.landings || []).map((q) => `<tr><td>Landing ${q.n}</td><td colspan="4">spans across</td><td>${q.L}</td><td>${q.M}</td><td>${esc(q.main)}</td><td></td></tr>`).join("");
+  return `<p><b>${esc(it.kind || "dog-leg")}</b>${it.read ? " · read from the plan" : " · laid out as the office's dog-leg (the plan's stair could not be read)"}</p>
+    <label class="small muted" for="stairScheme">Structural scheme</label>
+    <select id="stairScheme" style="width:100%;margin:4px 0 10px">${opts}</select>
+    <table class="sched small"><thead><tr><th>Flight</th><th>Risers</th><th>Width</th><th>Foot → head</th><th>Spans</th><th>L</th><th>M</th><th>Main</th><th></th></tr></thead><tbody>${fl}${ld}</tbody></table>`;
+}
+
+async function chooseScheme(it, scheme) {
+  try {
+    const r = await api("POST", "/api/design/decide", { key: `stair:${it.key}`, choice: scheme });
+    if (r.results && D.state) D.state.results = r.results;
+    setSnap(r);
+    toast(`${it.type} redesigned: ${STAIR_SCHEMES[scheme] || scheme}. Make the details again to draw it.`);
+    drawDesignMain(); drawCalc();
+  } catch (e) { toast(e.message, true); }
 }
 
 function momentDiagram(b) {

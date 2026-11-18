@@ -504,6 +504,36 @@ class StudioServer(unittest.TestCase):
         self.assertEqual([d["name"] for d in st["drawings"]], ["two storey.dxf"])
         self.assertIsNone(st["open"])
 
+    def test_a_plan_is_renamed_and_keeps_its_name_when_reopened(self):
+        snap = self.open()
+        v = next(v for v in snap["views"] if v["include"])
+        r = self.client.put("/api/plans", json=[{"id": v["id"], "title": "Ground floor plan (rev B)"}])
+        self.assertEqual(r.status_code, 200)
+        w = next(x for x in r.json()["views"] if x["id"] == v["id"])
+        self.assertEqual((w["title"], w["drawn_title"]), ("Ground floor plan (rev B)", v["title"]))
+        self.assertEqual(self.client.put("/api/plans", json=[{"id": v["id"], "title": "  "}]).status_code, 400)
+        snap = self.open()                                       # the saved project brings the name back
+        w = next(x for x in snap["views"] if x["id"] == v["id"])
+        self.assertEqual(w["title"], "Ground floor plan (rev B)")
+        self.assertEqual(len(snap["levels"]), 2)
+
+    def test_a_project_is_deleted(self):
+        snap = self.open()
+        level = snap["levels"][0]["plan_id"]
+        self.client.post("/api/ga/edit", json={"level": level, "op": "column", "ref": "A/1"})
+        st = self.client.get("/api/status").json()
+        self.assertTrue(st["drawings"][0]["has_project"])
+        self.assertEqual(self.client.post("/api/project/delete", json={"path": str(Path(self.tmp.name).parent / "x.dxf")}).status_code, 400)
+        r = self.client.post("/api/project/delete", json={"path": str(self.drawing)}).json()
+        self.assertTrue(r["closed"])
+        self.assertIn("two storey.studio.json", r["deleted"])
+        st = self.client.get("/api/status").json()
+        self.assertIsNone(st["open"])
+        self.assertFalse(st["drawings"][0]["has_project"])       # the drawing stays to start again
+        self.assertEqual(self.client.get("/api/project").status_code, 409)
+        self.client.post("/api/project/delete", json={"path": str(self.drawing), "drawing": True})
+        self.assertEqual(self.client.get("/api/status").json()["drawings"], [])
+
     def test_open_edit_undo_and_export(self):
         snap = self.open()
         self.assertEqual(len(snap["levels"]), 2)
@@ -541,7 +571,7 @@ class StudioServer(unittest.TestCase):
         self.assertEqual(next(a for a in r["grid"]["v"] if a["label"] == added)["pos"], first["pos"] + 1500)
         bad = self.client.post("/api/grid", json={"op": "add", "from": first["label"], "offset": 1550})
         self.assertEqual(bad.status_code, 400)
-        self.assertEqual(self.client.post("/api/grid", json={"op": "remove", "label": first["label"]}).status_code, 400)
+        self.assertEqual(self.client.post("/api/grid", json={"op": "remove", "label": "nope"}).status_code, 400)
         r = self.client.post("/api/undo").json()
         self.assertNotIn(added, [a["label"] for a in r["grid"]["v"]])
         r = self.client.post("/api/redo").json()

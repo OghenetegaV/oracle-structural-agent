@@ -416,6 +416,8 @@ def remove_line(project, orient: str, label: str) -> None:
                 slabs[name] = meta
         ga.slabs = slabs
         ga.beams = beams
+        ga.openings = {n: m for n, m in ga.openings.items()
+                       if label not in n.replace("/", "-").split("-")}   # a bay the line bounded is gone
         for key in [x for x in ga.sizes if label in x.replace("~", "-").replace("/", "-").replace(":", "-").split("-")]:
             ga.sizes.pop(key, None)
             ga.sized_by.pop(key, None)
@@ -460,6 +462,20 @@ def remap_after_insert(project, orient: str, k: int) -> None:
             else:
                 slabs[name] = meta
         ga.slabs = slabs
+        openings = {}
+        for name, meta in ga.openings.items():
+            rows, cols = name.split("/")
+            top_l, bot_l = rows.split("-", 1) if rows.count("-") == 1 else (None, None)
+            left_l, right_l = cols.split("-", 1) if cols.count("-") == 1 else (None, None)
+            if orient == "V" and left_l == g.v[k - 1].label and right_l == g.v[k + 1].label:
+                openings[f"{rows}/{left_l}-{g.v[k].label}"] = dict(meta)
+                openings[f"{rows}/{g.v[k].label}-{right_l}"] = dict(meta)
+            elif orient == "H" and bot_l == g.h[k - 1].label and top_l == g.h[k + 1].label:
+                openings[f"{g.h[k].label}-{bot_l}/{cols}"] = dict(meta)
+                openings[f"{top_l}-{g.h[k].label}/{cols}"] = dict(meta)
+            else:
+                openings[name] = meta
+        ga.openings = openings
 
 
 # --- the roof's load path, for STAAD --------------------------------------------------------------------------------

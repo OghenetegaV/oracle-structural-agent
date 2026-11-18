@@ -333,9 +333,51 @@ class StaadModelAndResults(unittest.TestCase):
         self.assertFalse(any("1a" in key for key in p.levels[0].ga.beams))
         self.assertLess(len(p.levels[0].ga.slabs), before)
         self.assertEqual(len(p.grid.v), n_v)
-        with self.assertRaises(ValueError):
-            p.remove_grid(g.v[0].label)                           # lines from the drawing stay
         self.assertEqual(len(p.analysis()[0]["beams"]), len(self.framed().analysis()[0]["beams"]))
+
+    def test_the_engineer_renames_and_deletes_drawing_grid_lines(self):
+        p = self.framed()
+        g, ga = p.grid, p.levels[0].ga
+        old = g.v[1].label
+        on_it = [k for k in list(ga.columns) + list(ga.beams) if old in k.replace("~", "/").split("/")]
+        self.assertTrue(on_it)
+        p.rename_grid(old, "Q9")
+        self.assertEqual(g.v[1].label, "Q9")
+        keys = list(ga.columns) + list(ga.beams)
+        self.assertFalse(any(old in k.replace("~", "/").split("/") for k in keys))
+        self.assertEqual(sum("Q9" in k for k in keys), len(on_it))
+        with self.assertRaises(ValueError):
+            p.rename_grid("Q9", g.v[0].label)                     # the label is taken
+        # primed labels as drawings write them: renaming 7` leaves 7`` and everything on it alone
+        h0, h1 = g.h[0].label, g.h[1].label
+        p.rename_grid(h0, "7`")
+        p.rename_grid(h1, "7``")
+        keys = lambda: list(ga.columns) + list(ga.beams)              # noqa: E731
+        on_twin = sum(k.count("7``") for k in keys())
+        self.assertTrue(on_twin)
+        p.rename_grid("7`", "R")
+        self.assertEqual(sum(k.count("7``") for k in keys()), on_twin)   # every 7`` untouched
+        self.assertFalse(any("R`" in k for k in keys()))                 # and none half-renamed
+        self.assertTrue(any("R" in k.replace("Q9", "").split("/") or "~R/" in k for k in keys()))
+        self.assertTrue(any(a.label == "7``" for a in g.h))
+        p.rename_grid("R", "7`")                                  # and back again, primes and all
+        p.rename_grid("7`", h0)
+        p.rename_grid("7``", h1)
+        p.analysis()
+        # a line from the drawing can go, once no column stands on it
+        mid = g.v[2].label
+        for lv in p.levels:
+            for ref in [r for r in lv.ga.columns if mid in r.split("/")]:
+                lv.ga.toggle_column(g, ref)
+        p.remove_grid(mid)
+        self.assertFalse(any(a.label == mid for a in p.grid.v))
+        p.analysis()
+        # both survive the grid being read from the drawing again (as when the project is reopened)
+        n_v = len(p.grid.v)
+        p.setup(keep={lv.ga.plan_id: lv.ga for lv in p.levels})
+        self.assertEqual(len(p.grid.v), n_v)
+        self.assertEqual(p.grid.v[1].label, "Q9")
+        self.assertFalse(any(a.label == mid for a in p.grid.v))
 
     def test_sizes_follow_the_office_sections(self):
         from oracle.studio.server import check_size

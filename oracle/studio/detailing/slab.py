@@ -32,8 +32,8 @@ from ..bs8110 import _interp, area, edge_coefficients, flexure, panel_case, vc_t
 from .. import loads as loads_mod
 from ..ga import seg_key
 from .bbs import write_csv
-from .rules import Register, lap, up25
-from .sheet import A1, Drawing, general_notes
+from .rules import MAX_BAR, Register, anchorage, lap, lapped_lengths, up25
+from .sheet import A1, PAPER, Drawing, general_notes
 from .style import COLOUR, SIZE, UNIT_WEIGHT
 
 DIAS = (10, 12)                         # the office's slab bars
@@ -355,8 +355,8 @@ def design_panel(p: Panel, basis) -> Panel:
         p.notes.append(f"Slab {p.id} ({p.level}) does not pass at {MAX_THICKNESS} mm: add a beam across it to shorten the span.")
     for side in SIDES:
         if p.edges[side] == "free" and not any(n.startswith(f"Free edge {side}") for n in p.notes):
-            p.notes.insert(0, f"Free edge {side} of slab {p.id} ({p.level}) has no beam under it: detailed with U-bars; "
-                              "check it, or add the beam in the GA.")
+            p.notes.insert(0, f"Free edge {side} of slab {p.id} ({p.level}) has no beam under it: the bottom bars are bent "
+                              "up and returned along the top (the cantilever return); check it, or add the beam in the GA.")
     return p
 
 
@@ -480,17 +480,23 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
             notes.extend(p.notes)
         sets = bar_sets(panels, shared, main, basis)
         edge = _slab_edge(ext, lvr)
-        place_labels(sets, edge, sc, 4.0 * sc)
+        cuts = _cuts(project, panels) if not level_sets else []
+        half = max((bm["section"][0] for bm in lvr.get("beams", [])), default=225) / 2
+        clear = half + 2.0 * sc                              # a span line and its label keep off an axis and its beam
+        axes = {"x": [(a_.pos, clear) for a_ in g.v], "y": [(a_.pos, clear) for a_ in g.h]}
+        place_labels(sets, edge, sc, 4.0 * sc, axes=axes, reserved=_cut_reserve(cuts, edge, sc))
         register_in_order(sets, reg, edge)
-        _plan(dwg, project, analysis[k], lvr, panels, sets, ext, sc, name, ctypes, basis,
-              sheet_title="SLAB REINFORCEMENT DETAIL" if not level_sets else None)
+        v = _plan(dwg, project, analysis[k], lvr, panels, sets, ext, sc, name, ctypes, basis,
+                  sheet_title="SLAB REINFORCEMENT DETAIL" if not level_sets else None)
+        _cut_marks(v, cuts, edge, ext, sc)
         level_sets.append((k, name, panels, sets, lvr))
     quantity_table(dwg, reg, "SLAB REINFORCEMENT BAR BENDING SCHEDULE")     # beside the plan, as the office sets it out
     dwg.break_row()
     for k, name, panels, sets, lvr in level_sets[:1]:
         for cut in _cuts(project, panels):
             _section(dwg, project, lvr, panels, sets, cut, basis)
-        dwg.break_row()
+    _formulae(dwg, basis)
+    dwg.break_row()
     for k, name, panels, sets, lvr in level_sets:
         _schedule(dwg, name, panels)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -500,6 +506,35 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(reg.bars), "mass": reg.total_mass(),
             "notes": notes, "scale": sc,
             "panels": [{"level": project.levels[k].ga.name, "id": p.id, "h": p.h, "ok": p.ok} for k, ps in designed for p in ps]}
+
+
+FORMULAE = [
+    "T1 / T2 TOP BARS OVER A CONTINUOUS SUPPORT:  L = bw + 2 x 0.3 lx",
+    "    bw = width of the beam;  lx = the shorter span of the larger of the two panels (BS 8110 Fig. 3.25).",
+    "    Spread along the support from 50 mm past the beam's face.",
+    "RETURN (BOTTOM BARS AT AN EDGE BEAM):  A = to the far face of the beam less cover;",
+    "    B (up) = h - 2c - dia, not less than 12 dia;  C (back along the top) = bw - 2c + 0.1 L",
+    "    h = slab thickness;  c = cover;  L = the span the bar runs along.",
+    "CANTILEVER RETURN (BOTTOM BARS AT A FREE EDGE):  A = to the free edge less cover;",
+    "    B (up) = h - 2c - dia, not less than 12 dia;  C (back along the top) = the greater of",
+    "    the full tension anchorage (BS 8110 Table 3.27: 40 dia at C25) and 0.3 L.",
+    "DISTRIBUTION UNDER THE TOP BARS AND ALONG THE RETURNS:  Y10 at 200, over the top bars' length.",
+]
+
+
+def _formulae(dwg, basis) -> None:
+    """How the top bars, returns and cantilever returns are worked out, written on the drawing."""
+    s = dwg.scale
+    h = 2.0
+    W = 175 * s
+    H = (len(FORMULAE) + 2.5) * h * 1.8 * s
+    v = dwg.place(W, H, dwg.scale, gap=10.0)
+    v.text("REINFORCEMENT LENGTHS (FORMULAE USED):", 0, H - 2.2 * h * s, 2.6, TextEntityAlignment.BOTTOM_LEFT, "CALLOUT TEXT",
+           style="Romans")
+    y = H - 4.6 * h * s
+    for line in FORMULAE:
+        v.text(line, 0, y, h, TextEntityAlignment.BOTTOM_LEFT, "CALLOUT TEXT", style="Romans")
+        y -= h * 1.8 * s
 
 
 def _typical_h(designed) -> int:
@@ -531,17 +566,29 @@ class BarSet:
     reg: dict = field(default_factory=dict)   # what goes in the bar schedule, registered once the marks are ordered
     zone: str = ""              # the edge band its label sits in ("N", "E", "S", "W") and where along it
     pos: float = 0.0
+    group: list = field(default_factory=list)  # the sets sharing this one's span line (itself included)
+    lead: bool = True           # the member of its group that draws the span line out to the label
+
+    @property
+    def total(self) -> int:
+        """Bars named by the label: the sum of every set on the shared span line."""
+        return sum(m.count for m in self.group) if self.group else self.count
 
     @property
     def label(self) -> str:
-        return f"{self.count}Y{self.dia}-{self.bar.mark}-{self.s}-({self.layer})"
+        return f"{self.total}Y{self.dia}-{self.bar.mark}-{self.s}-({self.layer})"
+
+    def key(self) -> tuple:
+        """Sets with the same key are the same bar (one mark) and may share a span line."""
+        r = self.reg
+        return (self.face, self.dir, self.layer, self.dia, self.s, r.get("shape"), tuple(sorted(r.get("dims", {}).items())))
 
 
-STOCK = 12000.0             # bars come 12 m long; longer runs are made of lapped lengths
+STOCK = float(MAX_BAR)      # the office's longest bar (11.5 m); longer runs are made of lapped lengths
 
 
 def stock_lengths(length: float, dia: float, fcu: float, start: float = 0.0) -> tuple:
-    """(pieces, length of each, laps) for a run of bar: one piece up to 12 m, else equal pieces lapped a full
+    """(pieces, length of each, laps) for a run of bar: one piece up to 11.5 m, else equal pieces lapped a full
     tension lap (Table 3.27) at each joint. `laps` gives each lap's extent along the run from `start`."""
     if length <= STOCK:
         return 1, up25(length), ()
@@ -597,7 +644,7 @@ def bar_sets(panels, shared, main, basis) -> list:
     c = basis.cover_slab
     out = []
     for p in panels:
-        member = f"{p.level} {p.id}"
+        member = f"{p.level} slab bottom"              # identical bars in any panel are one mark
         for direction in ("x", "y"):
             dia, s_, _, layer = p.bottom[direction]
             if direction == "x":
@@ -614,24 +661,34 @@ def bar_sets(panels, shared, main, basis) -> list:
                 kind = p.edges[side]
                 if kind == "continuous":
                     return at_ - sign * 12 * dia, None
+                leg = up25(max(p.h - 2 * c - dia, 12 * dia))
                 if kind == "discontinuous":             # to the far face of the edge beam, up, and back along the top
                     bw = p.bw[side] or 225.0
-                    leg = up25(max(p.h - 2 * c - dia, 12 * dia))
-                    ret = up25(bw - 2 * c + 0.1 * span)
-                    return at_ - sign * (bw / 2 - c), (leg, ret)
-                return at_ + sign * c, None
+                    return at_ - sign * (bw / 2 - c), (leg, return_length(bw, span, c))
+                # a free edge: to the edge less cover, up, and back along the top (the cantilever return)
+                return at_ + sign * c, (leg, cantilever_return(dia, span, basis.fcu))
             (a, bend_a), (b, bend_b) = end(lo_side, lo, 1), end(hi_side, hi, -1)
             count = int(max(r_hi - r_lo, 0) // s_) + 1
             legs = tuple(x for x in (("a",) + bend_a if bend_a else None, ("b",) + bend_b if bend_b else None) if x)
             pieces, piece, laps = stock_lengths(b - a, dia, basis.fcu, a)
             if legs:
-                pieces, piece, laps = 1, up25(b - a), ()
-                dims = {"A": up25(b - a)}
-                for n_, (_e, leg, ret) in enumerate(legs):
-                    dims.update({("B", "D")[n_]: leg, ("C", "E")[n_]: ret})
-                reg = {"member": member, "shape": "99", "dims": dims, "n_each": count, "note": "B"}
-            else:
-                reg = {"member": member, "shape": "00", "dims": {"A": piece}, "n_each": count * pieces, "note": "B"}
+                # bent ends: each length is its own bar (the first keeps the bend at a, the last the one at b)
+                extra = sum(leg + ret for _e, leg, ret in legs)
+                runs = lapped_lengths(a, b, dia, basis.fcu, extra=extra)
+                for n_run, (ra, rb) in enumerate(runs):
+                    mine = tuple(l_ for l_ in legs if (l_[0] == "a" and n_run == 0) or (l_[0] == "b" and n_run == len(runs) - 1))
+                    if mine:
+                        dims = {"A": up25(rb - ra)}
+                        for n_, (_e, leg, ret) in enumerate(mine):
+                            dims.update({("B", "D")[n_]: leg, ("C", "E")[n_]: ret})
+                        reg = {"member": member, "shape": "99", "dims": dims, "n_each": count, "note": "B"}
+                    else:
+                        reg = {"member": member, "shape": "00", "dims": {"A": up25(rb - ra)}, "n_each": count, "note": "B"}
+                    shift = (n_run % 2) * 2.5 * dia               # alternate lengths drawn a little apart at the laps
+                    out.append(BarSet("B", direction, layer, dia, s_, count, None, ra, rb, at + shift, r_lo,
+                                      r_lo + (count - 1) * s_, legs=mine, panel=p.id, reg=reg))
+                continue
+            reg = {"member": member, "shape": "00", "dims": {"A": piece}, "n_each": count * pieces, "note": "B"}
             out.append(BarSet("B", direction, layer, dia, s_, count, None, a, b, at, r_lo, r_lo + (count - 1) * s_,
                               legs=legs, panel=p.id, laps=laps, reg=reg))
     # continuous edges: one set per shared edge, for the larger need of the two panels
@@ -652,10 +709,60 @@ def bar_sets(panels, shared, main, basis) -> list:
         top_runs.append(BarSet("T", direction, layer, dia, s_, count, None, line - length / 2, line + length / 2,
                                a + 0.3 * (b - a), lo, lo + (count - 1) * s_, panel=f"{p.id}/{q.id}"))
     level_name = panels[0].level if panels else ""
-    for st in merge_runs(top_runs):
-        st.reg = {"member": f"{level_name} top {st.panel}", "shape": "00", "dims": {"A": up25(st.b - st.a)},
-                  "n_each": st.count, "note": "T"}
+    tops = merge_runs(top_runs)
+    for st in tops:
+        pieces, piece, laps = stock_lengths(st.b - st.a, st.dia, basis.fcu, st.a)
+        st.laps = laps
+        st.reg = {"member": f"{level_name} slab top", "shape": "00", "dims": {"A": piece},
+                  "n_each": st.count * pieces, "note": "T"}
         out.append(st)
+    out += distribution_sets(tops, [st for st in out if st.face == "B" and st.legs], panels, main, basis)
+    return out
+
+
+def return_length(bw: float, span: float, c: float) -> int:
+    """The return of a bottom bar at an edge beam, back along the top: C = bw - 2c + 0.1 L (L the span the bar
+    runs along)."""
+    return up25(bw - 2 * c + 0.1 * span)
+
+
+def cantilever_return(dia: float, span: float, fcu: float) -> int:
+    """The return at a free edge (no beam under it), back along the top: C = the greater of the full tension
+    anchorage (BS 8110 Table 3.27; 40 diameters at C25) and 0.3 L (L the span the bar runs along)."""
+    return up25(max(anchorage(dia, fcu), 0.3 * span))
+
+
+DIST = (10, 200)            # distribution bars under the top bars and along the returns: the office's Y10 at 200
+
+
+def distribution_sets(tops: list, returns: list, panels: list, main: str, basis) -> list:
+    """The top distribution bars, as the office details them: under each run of top bars over a support, and
+    along each return at an edge, bars parallel to the support tie the top bars, spread over the top bars' length.
+    They lie in the other top layer (T2 under T1 bars, T1 over T2 bars)."""
+    c = basis.cover_slab
+    dia, s_ = DIST
+    out = []
+    level = panels[0].level if panels else ""
+
+    def add(direction, a, b, lo, hi, at, panel):
+        if hi - lo < s_ / 2 or b - a < 300:
+            return
+        count = int((hi - lo) // s_) + 1
+        layer = "T1" if direction == main else "T2"
+        pieces, piece, laps = stock_lengths(b - a, dia, basis.fcu, a)
+        st = BarSet("T", direction, layer, dia, s_, count, None, a, b, at, lo, lo + (count - 1) * s_, panel=panel,
+                    laps=laps, reg={"member": f"{level} slab top distribution", "shape": "00", "dims": {"A": piece},
+                                    "n_each": count * pieces, "note": "T"})
+        out.append(st)
+    for st in tops:                                       # across the top bars over a support
+        other = "y" if st.dir == "x" else "x"
+        add(other, st.lo - 50 + c, st.hi + 50 - c, st.a + 75, st.b - 75, st.a + 0.2 * (st.b - st.a), st.panel)
+    for st in returns:                                    # along each return at an edge
+        other = "y" if st.dir == "x" else "x"
+        for end, _leg, ret in st.legs:
+            edge = st.a if end == "a" else st.b
+            lo, hi = (edge + 75, edge + ret - 75) if end == "a" else (edge - ret + 75, edge - 75)
+            add(other, st.lo - 50 + c, st.hi + 50 - c, lo, hi, (lo + hi) / 2, st.panel)
     return out
 
 
@@ -682,24 +789,68 @@ def _slab_edge(ext, lvr) -> tuple:
     return x0 - half, x1 + half, y0 - half, y1 + half
 
 
-def place_labels(sets, edge, k, gap) -> None:
-    """Where each set's span line crosses its bar, and which edge band its label goes to: anywhere along the bar,
-    the nearest to its middle that is clear of the other labels in the nearer band, else in the opposite one (the
-    span line then crosses the plan, as the office does)."""
+def group_sets(sets: list, k: float) -> list:
+    """Sets of the same bar (one mark) whose bars one span line can cross together share that line, as the office
+    draws them: the line runs through each set's spread (each keeps its own arrows, dot and count) and the label
+    gives the sum. Two sets share a line only where their bars overlap along their length and their spreads do not."""
+    groups: list = []
+    by_key: dict = {}
+    for st in sets:
+        by_key.setdefault(st.key(), []).append(st)
+    for members in by_key.values():
+        members.sort(key=lambda m: m.lo)
+        open_: list = []                               # [interval lo, interval hi, [sets]]
+        for st in members:
+            m_ = 0.06 * (st.b - st.a)
+            lo, hi = st.a + m_, st.b - m_
+            for gr in open_:
+                ia, ib = max(gr[0], lo), min(gr[1], hi)
+                if ib - ia >= 3 * k and all(st.lo > o.hi + st.s or st.hi < o.lo - st.s for o in gr[2]):
+                    gr[0], gr[1] = ia, ib
+                    gr[2].append(st)
+                    break
+            else:
+                open_.append([lo, hi, [st]])
+        groups.extend(open_)
+    for ia, ib, members in groups:
+        for st in members:
+            st.group = members
+            st.lead = st is members[0]
+    return groups
+
+
+def place_labels(sets, edge, k, gap, axes=None, reserved=None) -> None:
+    """Where each shared span line runs and which edge band its label goes to. A line may run anywhere along the
+    bars it crosses; it keeps clear of the grid axes and the beams on them (`axes`: {"x": [(pos, clearance)], "y":
+    [...]}, the axes a line along y or along x must not run on), and of the other labels and the section marks
+    (`reserved`: {band: [pos]}) in its band. The nearer band first, else the opposite one (the span line then
+    crosses the plan, as the office does)."""
     px0, px1, py0, py1 = edge
     used = {"N": [], "S": [], "E": [], "W": []}
+    for z, ps in (reserved or {}).items():
+        used[z].extend(ps)
+    axes = axes or {"x": [], "y": []}
     min_gap = (SIZE["bar_label"] + 0.6) * k
-    for st in sorted(sets, key=lambda s_: (s_.face, s_.dir, -(s_.b - s_.a))):
-        if st.dir == "x":
-            near = "N" if (py1 - st.hi) <= (st.lo - py0) else "S"
+    groups = group_sets(sets, k)
+    for ia, ib, members in sorted(groups, key=lambda g_: (g_[2][0].face, g_[2][0].dir, -(g_[1] - g_[0]))):
+        st0 = members[0]
+        lo_all, hi_all = min(m.lo for m in members), max(m.hi for m in members)
+        if st0.dir == "x":                                  # bars along x: a vertical span line at x = pos
+            near = "N" if (py1 - hi_all) <= (lo_all - py0) else "S"
             zones = (near, "S" if near == "N" else "N")
+            blocked = axes.get("x", [])
         else:
-            near = "E" if (px1 - st.hi) <= (st.lo - px0) else "W"
+            near = "E" if (px1 - hi_all) <= (lo_all - px0) else "W"
             zones = (near, "W" if near == "E" else "E")
-        span = st.b - st.a
+            blocked = axes.get("y", [])
+        span = max(ib - ia, 1.0)
         step = max(span / 48.0, 40.0)
-        cands = sorted((st.a + 0.06 * span + n * step for n in range(int(0.88 * span / step) + 1)),
-                       key=lambda q: abs(q - (st.a + st.b) / 2))
+        cands = sorted((ia + n * step for n in range(int(span / step) + 1)), key=lambda q: abs(q - (ia + ib) / 2))
+        free = [q for q in cands if all(abs(q - a_) >= cl for a_, cl in blocked)]
+        if not free:                                       # nowhere is fully clear: as far from the axes as it gets
+            far = max(cands, key=lambda q: min((abs(q - a_) - cl for a_, cl in blocked), default=0.0))
+            free = [far]
+        cands = free
         pos, zone, best = None, zones[0], (-1.0, cands[0], zones[0])
         for z in zones:
             for q in cands:
@@ -714,7 +865,8 @@ def place_labels(sets, edge, k, gap) -> None:
         if pos is None:
             _, pos, zone = best
         used[zone].append(pos)
-        st.zone, st.pos = zone, pos
+        for st in members:
+            st.zone, st.pos = zone, pos
 
 
 def _band_mm() -> float:
@@ -819,7 +971,7 @@ def _plan(dwg, project, level_analysis, lvr, panels, sets, ext, sc, name, ctypes
     _draw_sets(v, sets, (px0, px1, py0, py1), X, Y, k, gap)
     v.text(f"{name.upper()} SLAB DETAIL", W / 2, -6 * k, SIZE["plan_title"], TextEntityAlignment.MIDDLE_CENTER, "G-ANNO-TEXT",
            style="Arial_B", colour=COLOUR["plan_title"])
-    v.text(f"SCALE 1:{sc}", W / 2, -12.5 * k, 2.5, TextEntityAlignment.MIDDLE_CENTER, "G-ANNO-TEXT", style="Arial_1")
+    v.text(f"SCALE 1:{PAPER * sc} (A3)", W / 2, -12.5 * k, 2.5, TextEntityAlignment.MIDDLE_CENTER, "G-ANNO-TEXT", style="Arial_1")
     return v
 
 
@@ -856,15 +1008,17 @@ def _draw_sets(v, sets, edge, X, Y, k, gap) -> None:
                 v.line((X(la), Y(st.at) + off), (X(lb), Y(st.at) + off), layer)
             else:
                 v.line((X(st.at) + off, Y(la)), (X(st.at) + off, Y(lb)), layer)
-        # the span line, out to the label
+        # the span line, out to the label: drawn once for the sets sharing it, from the farthest spread
         text = st.label
         tl = _text_len(text, SIZE["bar_label"]) * k
         tick, arm = SIZE["tick_stop"] * k, SIZE["tick_arm"] * k
+        grp = st.group or [st]
         if horiz:
-            far, near = (st.lo, st.hi) if zone == "N" else (st.hi, st.lo)
+            far = min(m.lo for m in grp) if zone == "N" else max(m.hi for m in grp)
             out_edge = py1 + gap if zone == "N" else py0 - gap
             out_end = out_edge + tl if zone == "N" else out_edge - tl
-            v.line((X(pos), Y(far)), (X(pos), Y(out_end)), "RBarSpanLines")
+            if st.lead:
+                v.line((X(pos), Y(far)), (X(pos), Y(out_end)), "RBarSpanLines")
             for yy, sgn in ((st.lo, 1), (st.hi, -1)):
                 v.line((X(pos) - tick / 2, Y(yy)), (X(pos) + tick / 2, Y(yy)), "RBarSpanLines")
                 for dxs in (-1, 1):
@@ -872,14 +1026,16 @@ def _draw_sets(v, sets, edge, X, Y, k, gap) -> None:
             _dot(v, (X(pos), Y(st.at)), k)
             v.text(f"({st.count})", X(pos) - 0.5 * k, Y((st.lo + st.hi) / 2), SIZE["bar_count"], TextEntityAlignment.BOTTOM_CENTER,
                    "RBarLabel_BOT", rot=90, style="RBarLabel_BOT", width=0.8)
-            v.text(text, X(pos) - 0.3 * k, Y(out_edge), SIZE["bar_label"],
-                   TextEntityAlignment.BOTTOM_LEFT if zone == "N" else TextEntityAlignment.BOTTOM_RIGHT,
-                   "RBarLabel_BOT", rot=90, style="RBarLabel_BOT", width=0.8)
+            if st.lead:
+                v.text(text, X(pos) - 0.3 * k, Y(out_edge), SIZE["bar_label"],
+                       TextEntityAlignment.BOTTOM_LEFT if zone == "N" else TextEntityAlignment.BOTTOM_RIGHT,
+                       "RBarLabel_BOT", rot=90, style="RBarLabel_BOT", width=0.8)
         else:
-            far = st.lo if zone == "E" else st.hi
+            far = min(m.lo for m in grp) if zone == "E" else max(m.hi for m in grp)
             out_edge = px1 + gap if zone == "E" else px0 - gap
             out_end = out_edge + tl if zone == "E" else out_edge - tl
-            v.line((X(far), Y(pos)), (X(out_end), Y(pos)), "RBarSpanLines")
+            if st.lead:
+                v.line((X(far), Y(pos)), (X(out_end), Y(pos)), "RBarSpanLines")
             for xx, sgn in ((st.lo, 1), (st.hi, -1)):
                 v.line((X(xx), Y(pos) - tick / 2), (X(xx), Y(pos) + tick / 2), "RBarSpanLines")
                 for dys in (-1, 1):
@@ -887,9 +1043,59 @@ def _draw_sets(v, sets, edge, X, Y, k, gap) -> None:
             _dot(v, (X(st.at), Y(pos)), k)
             v.text(f"({st.count})", X((st.lo + st.hi) / 2), Y(pos) + 0.5 * k, SIZE["bar_count"], TextEntityAlignment.BOTTOM_CENTER,
                    "RBarLabel_BOT", style="RBarLabel_BOT", width=0.8)
-            v.text(text, X(out_edge), Y(pos) + 0.3 * k, SIZE["bar_label"],
-                   TextEntityAlignment.BOTTOM_LEFT if zone == "E" else TextEntityAlignment.BOTTOM_RIGHT,
-                   "RBarLabel_BOT", style="RBarLabel_BOT", width=0.8)
+            if st.lead:
+                v.text(text, X(out_edge), Y(pos) + 0.3 * k, SIZE["bar_label"],
+                       TextEntityAlignment.BOTTOM_LEFT if zone == "E" else TextEntityAlignment.BOTTOM_RIGHT,
+                       "RBarLabel_BOT", style="RBarLabel_BOT", width=0.8)
+
+
+def _cut_ends(cut, edge, k) -> list:
+    """Where the marks of a section cut go: just beyond each end of the cut's extent, [(band or "", along, across)]:
+    `along` is the position along the cut, `across` the cut's line."""
+    letter, along, at, s0, s1, cells = cut
+    px0, px1, py0, py1 = edge
+    lo_edge, hi_edge = (py0, py1) if along == "y" else (px0, px1)
+    out = []
+    for end, sgn in ((s0, -1), (s1, 1)):
+        at_edge = abs(end - (lo_edge if sgn < 0 else hi_edge)) < 400
+        band = ("S" if sgn < 0 else "N") if along == "y" else ("W" if sgn < 0 else "E")
+        pos = (lo_edge if sgn < 0 else hi_edge) if at_edge else end
+        out.append((band if at_edge else "", pos, sgn))
+    return out
+
+
+def _cut_reserve(cuts, edge, k) -> dict:
+    """The label bands' positions taken by section marks, so no label lands on one."""
+    out: dict = {}
+    for cut in cuts:
+        for band, _pos, _sgn in _cut_ends(cut, edge, k):
+            if band:
+                out.setdefault(band, []).append(cut[2])
+    return out
+
+
+def _cut_marks(v, cuts, edge, ext, k) -> None:
+    """The section cuts on the plan, as the office marks them: a short thick bar on the cut line beyond each end of
+    the section, with the section's letter beside it."""
+    x0, _x1, y0, _y1 = ext
+    band = _band_mm() * k
+    X = lambda x: x - x0 + band                          # noqa: E731  (the plan's own mapping, see _plan)
+    Y = lambda y: y - y0 + band                          # noqa: E731
+    stub = 4.0 * k
+    for cut in cuts:
+        letter, along, at, s0, s1, cells = cut
+        for _band, pos, sgn in _cut_ends(cut, edge, k):
+            a_, b_ = pos + sgn * 0.6 * k, pos + sgn * (0.6 * k + stub)
+            if along == "y":                              # a vertical cut: marks above and below
+                pa, pb = (X(at), Y(a_)), (X(at), Y(b_))
+                t_at = (X(at) - 1.2 * k, Y((a_ + b_) / 2))
+                align, rot = TextEntityAlignment.MIDDLE_RIGHT, 0.0
+            else:
+                pa, pb = (X(a_), Y(at)), (X(b_), Y(at))
+                t_at = (X((a_ + b_) / 2), Y(at) + 1.2 * k)
+                align, rot = TextEntityAlignment.BOTTOM_CENTER, 0.0
+            v.d.msp.add_lwpolyline([v.p(*pa), v.p(*pb)], dxfattribs={"layer": "text", "const_width": 0.7 * k, "color": 8})
+            v.text(letter, t_at[0], t_at[1], SIZE["section_mark"], align, "text", rot=rot, style="TEXT", colour=7)
 
 
 def _dot(v, at, k) -> None:
@@ -991,6 +1197,7 @@ def _section(dwg, project, lvr, panels, sets, cut, basis) -> None:
         v.dim((S(a_.pos), top), (S(b_.pos), top), 7 * k, house=True, layer="CALLOUT TEXT")
     # bars
     n_label = 0
+    shelves = {True: [], False: []}                     # labels placed above (top bars) and below (bottom bars)
     marks_at: dict = {}                                 # printed mark numbers per row, so none overlap
     for st in sets:
         z = _bar_level(st, pan, cells, c, top)
@@ -1012,7 +1219,14 @@ def _section(dwg, project, lvr, panels, sets, cut, basis) -> None:
             v.d.msp.add_lwpolyline([v.p(*q) for q in pts], dxfattribs={"layer": layer, "color": colour})
             mid = S((a_ + b_) / 2) + (n_label % 3 - 1) * 0.12 * (b_ - a_)
             above = st.face == "T"
-            to = (mid + 6 * k, (top + 4 * k) if above else (top - 900 + 3 * k))
+            # labels on shelves, a row further out for each one that would touch another on the same side
+            tl = _text_len(st.label, SIZE["section_label"], 1.0) * k
+            row = 0
+            while any(r_ == row and not (mid + 6 * k + tl + k < x0_ or mid + 6 * k > x1_ + k)
+                      for x0_, x1_, r_ in shelves[above]):
+                row += 1
+            shelves[above].append((mid + 6 * k, mid + 6 * k + tl, row))
+            to = (mid + 6 * k, (top + (4 + 3 * row) * k) if above else (top - 900 + (3 - 3 * row) * k))
             v.d.msp.add_line(v.p(mid, z), v.p(*to), dxfattribs={"layer": "CALLOUT TEXT"})
             v.d.msp.add_line(v.p(*to), v.p(to[0] + _text_len(st.label, SIZE["section_label"], 1.0) * k, to[1]),
                              dxfattribs={"layer": "CALLOUT TEXT"})
@@ -1027,18 +1241,28 @@ def _section(dwg, project, lvr, panels, sets, cut, basis) -> None:
             row = {"T1": 2.2, "T2": 4.6, "T1&T2": 4.6, "B1": -2.2, "B2": -4.6}.get(st.layer, 2.2)
             y_text = z + row * k                            # top marks above the slab, bottom marks below, a row a layer
             printed = marks_at.setdefault(round(y_text), [])
+            dots = []
             pos = first
             while pos <= hi_ + 1:
                 h = v.d.msp.add_hatch(color=colour, dxfattribs={"layer": layer})
                 h.paths.add_edge_path().add_arc(v.p(S(pos), z), st.dia / 2 * v.f * 2.5, 0, 360)
-                if all(abs(S(pos) - q) >= 3.0 * k for q in printed):
-                    v.text(str(int(st.bar.mark)).zfill(2), S(pos), y_text, SIZE["section_mark_no"], TextEntityAlignment.MIDDLE_CENTER,
-                           "Section Small Text", style="Section Small Text")
-                    printed.append(S(pos))
+                dots.append(pos)
                 pos += st.s
+            # the set's mark once in each bay it crosses (at the bar nearest the bay's middle), not at every bar
+            bays = [a_.pos for a_ in lines]
+            groups: dict = {}
+            for q in dots:
+                n_bay = sum(1 for bl in bays if bl < q)
+                groups.setdefault(n_bay, []).append(q)
+            for qs in groups.values():
+                q = qs[len(qs) // 2]
+                if all(abs(S(q) - u) >= 3.0 * k for u in printed):
+                    v.text(str(int(st.bar.mark)).zfill(2), S(q), y_text, SIZE["section_mark_no"], TextEntityAlignment.MIDDLE_CENTER,
+                           "Section Small Text", style="Section Small Text")
+                    printed.append(S(q))
     v.text(f" SECTION {letter}-{letter}", L / 2, -6 * k, SIZE["section_title"] * 1.6, TextEntityAlignment.MIDDLE_CENTER,
            "CALLOUT TEXT", style="Rebar Label")
-    v.text(f"SCALE 1:{SECTION_SCALE}", L / 2, -11 * k, 2.2, TextEntityAlignment.MIDDLE_CENTER, "CALLOUT TEXT", style="Arial_1")
+    v.text(f"SCALE 1:{PAPER * SECTION_SCALE} (A3)", L / 2, -11 * k, 2.2, TextEntityAlignment.MIDDLE_CENTER, "CALLOUT TEXT", style="Arial_1")
 
 
 def _bar_level(st, pan, cells, c, top) -> Optional[float]:

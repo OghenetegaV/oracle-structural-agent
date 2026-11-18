@@ -22,3 +22,7 @@ input_dwgs/uploads/
 # AutoCAD lock files (a drawing open in AutoCAD)
 *.dwl
 *.dwl2
+
+# the installer's build (python packaging/build_installer.py)
+packaging/build/
+packaging/dist/

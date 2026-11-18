@@ -25,13 +25,16 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import traceback
 import uuid
+from glob import escape as glob_escape
 from pathlib import Path
 from typing import Optional
 
@@ -223,6 +226,42 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         dest.write_bytes(await request.body())
         return open_path(dest)
 
+    @app.post("/api/project/delete")
+    def delete_project(body: dict = Body(...)):
+        """Delete a project: Studio's saved GA, design, STAAD files, detail drawings and exports for a drawing,
+        and, with {"drawing": true}, the drawing file itself. Only drawings in input_dwgs are touched."""
+        path = Path(body.get("path", "")).resolve()
+        inside = [d.resolve() for d in (INPUT_DIR, UPLOAD_DIR) if d.exists()]
+        if path.suffix.lower() not in (".dwg", ".dxf") or path.parent not in inside:
+            raise HTTPException(400, "That is not a drawing in Oracle's input_dwgs folder.")
+        stem = path.stem
+        with state.lock:
+            p = state.project
+            if p is not None and p.sheet.source.resolve() == path:
+                state.project = None                        # it is open: close it without saving it again
+            gone = []
+            for f in (PROJECT_DIR / f"{stem}.studio.json", PROJECT_DIR / f"{stem}.design.json"):
+                if f.exists():
+                    f.unlink()
+                    gone.append(f.name)
+            for d in (PROJECT_DIR / "staad" / stem, PROJECT_DIR / "details" / stem):
+                if d.is_dir():
+                    shutil.rmtree(d, ignore_errors=True)
+                    gone.append(d.name + "/")
+            exports = PROJECT_DIR / "exports"
+            if exports.is_dir():
+                for f in exports.glob(f"{glob_escape(stem)} - *"):
+                    if f.is_file():
+                        f.unlink()
+                        gone.append(f.name)
+            if body.get("drawing") and path.exists():
+                path.unlink()
+                for side in (path.with_suffix(".bak"), path.with_suffix(".dwl"), path.with_suffix(".dwl2")):
+                    if side.exists():
+                        side.unlink()
+                gone.append(path.name)
+        return {"deleted": gone, "closed": p is not None and state.project is None}
+
     # --- project -------------------------------------------------------------------------------------------
 
     def snapshot() -> dict:
@@ -245,7 +284,10 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     @app.put("/api/plans")
     def plans(choices: list = Body(...)):
         with state.lock:
-            state.require().set_plans(choices)
+            try:
+                state.require().set_plans(choices)
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(400, str(exc).strip("'\""))
             return changed()
 
     @app.get("/api/plan/{plan_id}/drawing")
@@ -383,6 +425,10 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                     ga.set_beam(g, body["from"], body["to"], body.get("on"))
                 elif op == "slab":
                     ga.set_slab(g, body["bay"], body.get("on"))
+                elif op == "opening":
+                    for bay in body.get("bays") or [body["bay"]]:
+                        ga.set_opening(g, bay, body.get("kind"))
+                    p._facts = {}
                 elif op == "slab_rect":
                     if body.get("on", True):
                         ga.fill_slabs(g, body["from"], body["to"], reason="Placed by the engineer.", source="engineer")
@@ -394,7 +440,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                             for j in range(min(a[1], b[1]), max(a[1], b[1])):
                                 ga.slabs.pop(g.bay_name(i, j), None)
                 elif op == "size":
-                    key = body["key"]
+                    key = str(body.get("key") or "")
                     if body.get("section"):
                         b, h = (int(v) for v in body["section"])
                         check_size(key, b, h)
@@ -402,7 +448,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                     else:
                         ga.set_size(key, None, "engineer")
                 elif op == "delete":
-                    key = body["key"]
+                    key = str(body.get("key") or "")
                     if key.startswith("col:"):
                         ga.columns.pop(key[4:], None)
                     elif key.startswith("beam:"):
@@ -429,25 +475,31 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                     for ref, meta in p.levels[k - 1].ga.columns.items():
                         ga.columns.setdefault(ref, {"reason": "Continues the column below.", "source": "engineer"})
                 elif op == "clear":
-                    ga.columns.clear(), ga.beams.clear(), ga.slabs.clear(), ga.sizes.clear()
+                    ga.columns.clear(), ga.beams.clear(), ga.slabs.clear(), ga.sizes.clear(), ga.openings.clear()
+                    p._facts = {}
                 else:
                     raise ValueError(f"Unknown edit {op!r}.")
-            except (ValueError, KeyError) as exc:
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
                 p.undo()
                 p.redo_stack.clear()
                 raise HTTPException(400, str(exc).strip("'\""))
+            if op in ("slab", "slab_rect"):
+                p._facts = {}                   # a slab over a marked stairwell ends that stair zone
             return changed()
 
     @app.post("/api/grid")
     def grid_edit(body: dict = Body(...)):
         """Add a grid line ({"op": "add", "orient": "V"|"H", "pos": mm} or {"from": "3", "offset": mm}, optional
-        "label"), or remove one Studio added ({"op": "remove", "label": "3a"})."""
+        "label"), remove one ({"op": "remove", "label": "3a"}) or rename one ({"op": "rename", "label": "3a",
+        "to": "4"})."""
         p = state.require()
         with state.lock:
             p.checkpoint()
             try:
                 if body.get("op") == "remove":
                     p.remove_grid(str(body.get("label", "")))
+                elif body.get("op") == "rename":
+                    p.rename_grid(str(body.get("label", "")), str(body.get("to", "")))
                 else:
                     orient = body.get("orient")
                     if body.get("from") is not None:
@@ -464,7 +516,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                 raise HTTPException(400, str(exc).strip("'\""))
             p.save()
             out = changed()
-            if body.get("op") != "remove":
+            if body.get("op") not in ("remove", "rename"):
                 out["added"] = label
             return out
 
@@ -541,8 +593,32 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         "ga" | "leave" | "reset", "section": [b, h] with allow150}. Kept with the project for the next run."""
         p = state.require()
         key, choice = str(body.get("key", "")), body.get("choice")
+        if key.startswith("stair:"):
+            # a stair's structural scheme: kept with the project, and the stairs designed again at once (no STAAD run)
+            from .detailing.stair import SCHEMES
+            if choice not in SCHEMES:
+                raise HTTPException(400, f"Unknown scheme {choice!r}.")
+            with state.lock:
+                p.decisions.setdefault("stair_schemes", {})[key[6:]] = choice
+                results = design_mod.load_results(p)
+                if results is not None and results.get("elements") is not None:
+                    results["elements"]["stairs"] = design_mod.stair_elements(p, results, basis_of(p))
+                    design_mod.results_path(p).write_text(json.dumps(results, indent=1), encoding="utf-8")
+                return {"decisions": p.decisions, "results": results, **changed()}
+        if key == "foundation":
+            # the foundation system: kept with the project, and the foundation designed again at once (no STAAD run)
+            from .detailing.foundation_design import SYSTEMS
+            if choice not in SYSTEMS:
+                raise HTTPException(400, f"Unknown foundation system {choice!r}.")
+            with state.lock:
+                p.decisions["foundation_system"] = choice
+                results = design_mod.load_results(p)
+                if results is not None and results.get("elements") is not None:
+                    results["elements"]["foundation"], results["elements"]["footings"] =                         design_mod.foundation_elements(p, results, basis_of(p))
+                    design_mod.results_path(p).write_text(json.dumps(results, indent=1), encoding="utf-8")
+                return {"decisions": p.decisions, "results": results, **changed()}
         if not key.startswith("beam:"):
-            raise HTTPException(400, "Decisions are about beams.")
+            raise HTTPException(400, "Decisions are about beams, stairs and the foundation.")
         with state.lock:
             dec = p.decisions
             for name in ("links_150", "dismissed"):
@@ -602,7 +678,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         return {"manifest": details_mod.load_manifest(p), "stale": details_mod.stale(p, results),
                 "design_ran": (results or {}).get("ran"), "stages": details_mod.STAGES}
 
-    INFO_FIELDS = ("title", "location", "drawn_by", "drawn_date", "checked_by", "checked_date", "approved_by", "approved_date")
+    INFO_FIELDS = ("title", "location", "project_code", "drawn_by", "drawn_date", "checked_by", "checked_date", "approved_by",
+                   "approved_date")
 
     @app.get("/api/project/info")
     def project_info():
@@ -611,7 +688,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
 
     @app.put("/api/project/info")
     def set_project_info(body: dict = Body(...)):
-        """The title block of every detail drawing. Logos and the project code are left for the engineer."""
+        """The title block of every detail drawing. The logos are left for the engineer. Drawings already made take
+        the new details at once (their title blocks are rewritten; nothing is redesigned)."""
         p = state.require()
         with state.lock:
             for k in INFO_FIELDS:
@@ -621,7 +699,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                         raise HTTPException(400, f"{k.replace('_', ' ').capitalize()} is too long (120 characters at most).")
                     p.info[k] = v
             p.save()
-            return {"info": {k: p.info.get(k, "") for k in INFO_FIELDS}}
+            applied = details_mod.apply_info(p)
+            return {"info": {k: p.info.get(k, "") for k in INFO_FIELDS}, "applied": applied}
 
     @app.post("/api/details/run")
     def details_run():
@@ -655,6 +734,27 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         path = details_mod.details_dir(p) / name
         media = "application/dxf" if name.endswith(".dxf") else "text/csv"
         return FileResponse(path, filename=name, media_type=media)
+
+    @app.post("/api/details/plot")
+    def details_plot(body: dict = Body(default={})):
+        """Plots a drawing (`key`) or the whole set to PDF, as a job; the result names the PDF to print."""
+        p = state.require()
+        key = (body or {}).get("key") or None
+
+        def work(progress):                             # reads the finished DXFs only: no lock on the project
+            return {"pdf": details_mod.plot(p, key, progress=progress).name}
+        return start_job("plot", work)
+
+    @app.get("/api/details/pdf/{name}")
+    def details_pdf(name: str):
+        """A plotted PDF, shown in the browser (to print) rather than downloaded."""
+        p = state.require()
+        manifest = details_mod.load_manifest(p) or {"drawings": []}
+        allowed = {details_mod.pdf_name(d) for d in manifest["drawings"]} | {details_mod.set_pdf_path(p).name}
+        path = details_mod.details_dir(p) / name
+        if name not in allowed or not path.exists():
+            raise HTTPException(404, "Plot the drawing first.")
+        return FileResponse(path, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'})
 
     @app.get("/api/details/zip")
     def details_zip():

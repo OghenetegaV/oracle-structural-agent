@@ -11,6 +11,7 @@ const S = {
   drawings: {}, sheet: null, view: { s: 1, tx: 0, ty: 0 }, fitted: {},
   layers: { arch: true, rooms: true, grid: true, dims: true, flow: true, slabs: true, beams: true, cols: true, labels: true, ghost: true, issues: true, loads: false },
   job: null, tab: "assistant", dismissEmpty: false, drag: null, hover: null,
+  osnap: (() => { try { return localStorage.getItem("oracle.osnap") !== "0"; } catch { return true; } })(),
 };
 
 /* ------------------------------------------------------------------ server */
@@ -151,13 +152,45 @@ function renderHome() {
   const ds = (S.status && S.status.drawings) || [];
   if (!ds.length) { list.innerHTML = `<p class="muted">No drawings yet. Drop one above; it is kept in <code>input_dwgs/uploads</code>.</p>`; return; }
   list.innerHTML = ds.map((d, k) => `
-    <button class="recent-item" data-k="${k}">
-      <span class="ic">${esc(d.name.split(".").pop().toUpperCase())}</span>
-      <span style="min-width:0"><div class="nm">${esc(d.name)}${d.has_project ? '<span class="pill">GA in progress</span>' : ""}</div>
-      <div class="meta">${d.size_mb} MB</div></span>
-      <span class="go">${d.has_project ? "Continue" : "Open"} →</span>
-    </button>`).join("");
+    <div class="recent-row" data-k="${k}">
+      <button class="recent-item" data-k="${k}">
+        <span class="ic">${esc(d.name.split(".").pop().toUpperCase())}</span>
+        <span style="min-width:0"><div class="nm">${esc(d.name)}${d.has_project ? '<span class="pill">GA in progress</span>' : ""}</div>
+        <div class="meta">${d.size_mb} MB</div></span>
+        <span class="go">${d.has_project ? "Continue" : "Open"} →</span>
+      </button>
+      <button class="recent-del" data-k="${k}" title="Delete this project" aria-label="Delete ${esc(d.name)}"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+    </div>`).join("");
   $$(".recent-item", list).forEach((b) => b.onclick = () => openDrawing(ds[+b.dataset.k].path));
+  $$(".recent-del", list).forEach((b) => b.onclick = () => askDelete(b.closest(".recent-row"), ds[+b.dataset.k]));
+}
+
+/* Delete a project: Studio's work on a drawing, and the drawing file too if the engineer wants. */
+function askDelete(row, d) {
+  $$(".recent-confirm").forEach((c) => c.remove());
+  const box = document.createElement("div");
+  box.className = "recent-confirm";
+  box.innerHTML = `<div><b>Delete ${esc(d.name)}?</b>
+      <div class="small muted">${d.has_project ? "The GA, design, STAAD files, detail drawings and exports Studio made for it are removed. This cannot be undone." : "Studio has no work saved for it yet."}</div></div>
+    <div class="row-btns">
+      ${d.has_project ? `<button class="btn small danger-fill" data-drawing="0">Delete the project</button>` : ""}
+      <button class="btn small ${d.has_project ? "" : "danger-fill"}" data-drawing="1">${d.has_project ? "Project and drawing file" : "Delete the drawing file"}</button>
+      <button class="btn small" data-cancel>Cancel</button></div>`;
+  row.after(box);
+  box.querySelector("[data-cancel]").onclick = () => box.remove();
+  box.querySelectorAll("[data-drawing]").forEach((b) => b.onclick = async () => {
+    try {
+      const out = await api("POST", "/api/project/delete", { path: d.path, drawing: b.dataset.drawing === "1" });
+      if (out.closed) {
+        S.snap = null; S.drawings = {}; S.sheet = null; S.sel = null; S.level = 0;
+        $("#fileName").textContent = "";
+        updateSteps();
+      }
+      toast(b.dataset.drawing === "1" ? `Deleted ${d.name} and its project.` : `Deleted the project for ${d.name}. The drawing is still there to start again.`);
+      await refreshStatus();
+      renderHome();
+    } catch (e) { toast(e.message, true); }
+  });
 }
 
 async function openDrawing(path) {
@@ -198,16 +231,33 @@ function askExistingGA() {
       S.drawings = {}; S.fitted = {}; S.level = 0; S.sel = null; S.sheet = null;
       setSnap(out);
       setStep(use ? "ga" : "plans");
-      if (use) {
-        const r = out.report;
-        toast(`Read ${r.levels.length} framing levels from the GA: ${r.levels.reduce((a, l) => a + l.columns, 0)} columns in all. Check them, then go to Design.`);
-      }
+      if (use) importedToast(out.report);
     } catch (e) { toast(e.message, true); }
     finally { $("#gaUse").disabled = $("#gaNew").disabled = false; }
   };
   $("#gaUse").onclick = () => answer(true);
   $("#gaNew").onclick = () => answer(false);
   $("#gaUse").focus();
+}
+
+function importedToast(r) {
+  const sum = (k) => r.levels.reduce((a, l) => a + (l[k] || 0), 0);
+  const extra = [sum("void_bays") && `${sum("void_bays")} void bays`, sum("stair_bays") && `${sum("stair_bays")} stair bays`].filter(Boolean);
+  toast(`Read ${r.levels.length} framing level${r.levels.length === 1 ? "" : "s"} from the GA: ${sum("columns")} columns, ${sum("beam_segments")} beam segments, `
+    + `${sum("slab_bays")} slab bays${extra.length ? ", " + extra.join(", ") : ""}. Check them, then go to Design.`);
+}
+
+/* The engineer says this drawing is a GA (whether or not Studio spotted it): read its columns, beams, slabs,
+   voids and stairs. */
+async function importGA() {
+  if (S.snap && S.snap.has_ga && !confirm("Read the GA from the drawing? The current layout is replaced (Undo brings it back).")) return;
+  try {
+    const out = await api("POST", "/api/existing-ga", { use: true });
+    S.drawings = {}; S.fitted = {}; S.level = 0; S.sel = null; S.sheet = null;
+    setSnap(out);
+    setStep("ga");
+    importedToast(out.report);
+  } catch (e) { toast(e.message, true); }
 }
 
 /* ------------------------------------------------------------------ plans */
@@ -232,7 +282,8 @@ async function renderPlans() {
   for (const v of sh.views) {
     const cur = byId[v.id] || v;
     const [x0, y0, x1, y1] = v.rect;
-    const cls = cur.include && cur.kind !== "roof" ? "framed" : cur.kind === "roof" ? "roof" : "";
+    const framed = S.snap.levels.some((l) => l.plan_id === v.id);        // a roof GA frames a level too
+    const cls = framed ? "framed" : cur.kind === "roof" ? "roof" : "";
     svg += `<rect class="v-rect ${cls}" data-id="${v.id}" x="${x0}" y="${flip(y1)}" width="${x1 - x0}" height="${y1 - y0}" rx="4"><title>${esc(cur.title)}</title></rect>
       <text class="v-label ${cls}" x="${x0}" y="${flip(y1) - 6}" font-size="${Math.max(sh.w / 90, 8)}">${esc(cur.title)}${cls === "framed" ? " ✓" : ""}</text>`;
   }
@@ -248,24 +299,28 @@ async function renderPlans() {
   const levelsByPlan = Object.fromEntries(S.snap.levels.map((l) => [l.plan_id, l]));
   $("#planList").innerHTML = plans.map((v, k) => {
     const lv = levelsByPlan[v.id];
-    const sub = v.kind === "roof" ? "Roof plan: shown to Claude for the roof shape" :
-      lv ? `Framing: <b>${esc(lv.name)}</b> (${v.size_m[0]} × ${v.size_m[1]} m)` : `${v.size_m[0]} × ${v.size_m[1]} m, not framed`;
-    return `<div class="plan-row ${v.include && v.kind !== "roof" ? "on" : ""}">
+    const sub = lv ? `Framing: <b>${esc(lv.name)}</b> (${v.size_m[0]} × ${v.size_m[1]} m)` :
+      v.kind === "roof" ? "Roof plan: shown to Claude for the roof shape" : `${v.size_m[0]} × ${v.size_m[1]} m, not framed`;
+    return `<div class="plan-row ${lv ? "on" : ""}">
       <input type="checkbox" data-id="${v.id}" ${v.include ? "checked" : ""} ${v.kind === "roof" ? 'title="Include the roof plan as a storey"' : ""}>
-      <div style="min-width:0"><div class="t">${esc(v.title)}</div><div class="s">${sub}</div></div>
+      <div style="min-width:0">${planName(v)}<div class="s">${sub}</div></div>
       <div class="order">
         <button data-move="-1" data-k="${k}" title="Lower" ${k === 0 ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
         <button data-move="1" data-k="${k}" title="Higher" ${k === plans.length - 1 ? "disabled" : ""}><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
       </div></div>`;
   }).reverse().join("") || `<p class="muted">No floor plan was recognised. Pick one from “Other views” below.</p>`;
-  $$("#planList input").forEach((c) => c.onchange = () => setPlan(c.dataset.id, c.checked));
+  $$("#planList input[type=checkbox]").forEach((c) => c.onchange = () => setPlan(c.dataset.id, c.checked));
   $$("#planList [data-move]").forEach((b) => b.onclick = () => movePlan(plans, +b.dataset.k, +b.dataset.move));
 
   const others = views.filter((v) => !plans.includes(v));
   $("#otherList").innerHTML = others.map((v) => `<div class="plan-row ${v.include ? "on" : ""}">
       <input type="checkbox" data-id="${v.id}" ${v.include ? "checked" : ""} ${v.kind === "elevation" || v.kind === "section" ? "disabled" : ""}>
-      <div><div class="t">${esc(v.title)}</div><div class="s">${esc(v.kind.replace("_", " "))}${v.note ? " · " + esc(v.note) : ""}</div></div></div>`).join("");
-  $$("#otherList input").forEach((c) => c.onchange = () => setPlan(c.dataset.id, c.checked));
+      <div style="min-width:0">${planName(v)}<div class="s">${esc(v.kind.replace("_", " "))}${v.note ? " · " + esc(v.note) : ""}</div></div></div>`).join("");
+  $$("#otherList input[type=checkbox]").forEach((c) => c.onchange = () => setPlan(c.dataset.id, c.checked));
+  $$("#planList .ren, #otherList .ren, #planList .t.renamable, #otherList .t.renamable").forEach((el) => {
+    const go = (e) => { e.stopPropagation(); startRename(el.closest("[data-plan]")); };
+    if (el.classList.contains("ren")) el.onclick = go; else el.ondblclick = go;
+  });
 
   const g = S.snap.grid;
   const card = $("#gridCard");
@@ -279,6 +334,38 @@ async function renderPlans() {
       ${g.notes.map((n) => `<div class="small" style="color:var(--warn);margin-top:4px">${esc(n)}</div>`).join("")}</div></div>`;
   }
   $("#toGaBtn").disabled = !S.snap.levels.length;
+}
+
+/* A plan's name on the Plans step, with a pencil to rename it (double-clicking the name works too). */
+function planName(v) {
+  return `<div data-plan="${v.id}"><div class="t"><span class="t renamable" title="Double-click to rename">${esc(v.title)}</span>
+      <button class="ren" title="Rename this plan" aria-label="Rename ${esc(v.title)}"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></button></div>
+    ${v.drawn_title ? `<div class="drawn">On the drawing: ${esc(v.drawn_title)}</div>` : ""}</div>`;
+}
+
+function startRename(box) {
+  if (!box || box.querySelector(".rename-in")) return;
+  const id = box.dataset.plan, v = S.snap.views.find((x) => x.id === id);
+  const head = box.querySelector("div.t");
+  head.innerHTML = `<input class="rename-in" maxlength="80" value="${esc(v.title)}" placeholder="${esc(v.drawn_title || v.title)}">`;
+  const inp = head.querySelector("input");
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const title = inp.value.trim() || v.drawn_title || v.title;
+    if (!save || title === v.title) { renderPlans(); return; }
+    try {
+      setSnap(await api("PUT", "/api/plans", [{ id, title }]));
+      S.drawings = {}; S.fitted = {};
+      toast(`Renamed to ${title}.`);
+    } catch (e) { toast(e.message, true); }
+    renderPlans();
+  };
+  inp.onkeydown = (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); };
+  inp.onblur = () => finish(true);
+  inp.onclick = (e) => e.stopPropagation();
 }
 
 async function setPlan(id, include) {
@@ -305,6 +392,7 @@ function findSel(sel) {
   if (sel.kind === "col") return r.columns.find((c) => c.key === sel.key || c.id === sel.id);
   if (sel.kind === "beam") return r.beams.find((b) => b.key === sel.key) || r.beams.find((b) => b.id === sel.id);
   if (sel.kind === "slab") return r.slabs.find((s) => s.id === sel.id);
+  if (sel.kind === "opening") return (r.openings || []).find((o) => o.bay === sel.id);
   return null;
 }
 
@@ -350,7 +438,7 @@ function renderRail() {
   }).join("");
   $$("#levelList .level").forEach((b) => b.onclick = () => { S.level = +b.dataset.k; S.sel = null; renderGA(false); });
 
-  const names = { arch: ["Architecture", "#2b2f36"], rooms: ["Room names", "#a3a9b3"], grid: ["Grid", "var(--grid)"], dims: ["Grid dimensions", "#5b6472"], flow: ["Roof water flow", "#7c3aed"], slabs: ["Slabs", "var(--slab)"], loads: ["Imposed loads by use", "#e0a100"],
+  const names = { arch: ["Architecture", "var(--ink-2)"], rooms: ["Room names", "#a3a9b3"], grid: ["Grid", "var(--grid)"], dims: ["Grid dimensions", "#5b6472"], flow: ["Roof water flow", "#7c3aed"], slabs: ["Slabs", "var(--slab)"], loads: ["Imposed loads by use", "#e0a100"],
     beams: ["Beams", "var(--beam)"], cols: ["Columns", "var(--col)"], ghost: ["Columns below", "#8b93a1"], labels: ["Labels", "#6b7280"], issues: ["Check markers", "#e08a00"] };
   $("#layerToggles").innerHTML = Object.entries(names).map(([k, [n, c]]) =>
     `<label><input type="checkbox" data-layer="${k}" ${S.layers[k] ? "checked" : ""}><span class="sw" style="background:${c}"></span>${n}</label>`).join("");
@@ -534,6 +622,12 @@ function drawGA() {
       }
       sh += `<path class="slab-edge" d="${edges}"/>`;
     }
+    // voids and stairwells: the bay outlined and crossed, the office's sign for no slab
+    for (const o of r.openings || []) {
+      const [x0, y0, x1, y1] = o.rect;
+      sh += `<rect class="opening ${o.kind}" data-kind="opening" data-id="${esc(o.bay)}" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/>`
+        + `<path class="opening-x ${o.kind}" d="M${x0} ${y0}L${x1} ${y1}M${x0} ${y1}L${x1} ${y0}"/>`;
+    }
   }
   $("#lSlabs").innerHTML = sh;
   let bh = "";
@@ -598,6 +692,7 @@ function drawSelection() {
   }
   if (S.sel.kind === "slab") el.innerHTML = o.bays.map(([i, j]) =>
     `<rect class="sel" style="stroke-width:1.5" x="${g.v[i].pos}" y="${g.h[j].pos}" width="${g.v[i + 1].pos - g.v[i].pos}" height="${g.h[j + 1].pos - g.h[j].pos}"/>`).join("");
+  if (S.sel.kind === "opening") el.innerHTML = `<rect class="sel" style="stroke-width:1.5" x="${o.rect[0]}" y="${o.rect[1]}" width="${o.rect[2] - o.rect[0]}" height="${o.rect[3] - o.rect[1]}"/>`;
   void pad;
 }
 
@@ -625,6 +720,11 @@ function drawScreen() {
       const big = Math.min(sl.lx, sl.ly) * s;
       const load = S.layers.loads ? ` · ${sl.qk != null ? sl.qk : sl.use === "roof" ? "roof" : "basis"} kN/m²` : "";
       if (big > 44 && inView(x, y)) h += `<text class="lbl s" x="${x}" y="${y - 2}" text-anchor="middle">${sl.id}</text><text class="lbl s2" x="${x}" y="${y + 11}" text-anchor="middle">${S.layers.loads ? esc((sl.use_label || "").split(/[ ,]/)[0]) + load : `${sl.thickness} ${sl.type === "two-way" ? "2-way" : "1-way"}`}</text>`;
+    }
+    if (S.layers.slabs) for (const o of r.openings || []) {
+      const [x, y] = toScreen((o.rect[0] + o.rect[2]) / 2, (o.rect[1] + o.rect[3]) / 2);
+      if (Math.min(o.rect[2] - o.rect[0], o.rect[3] - o.rect[1]) * s > 40 && inView(x, y))
+        h += `<text class="lbl opening-t ${o.kind}" x="${x}" y="${y + 4}" text-anchor="middle">${o.kind === "stair" ? "STAIR" : "VOID"}</text>`;
     }
     if (S.layers.beams) for (const b of r.beams) {
       const len = b.span * s;
@@ -703,36 +803,73 @@ function gridDims(g, yOverall, yBays, xOverall, xBays) {
 
 /* ------------------------------------------------------------------ measuring */
 
+/* Object snap points of the drawing: the ends and the midpoints of every wall, column, stair, door and window line. */
 function snapPoints() {
   if (S.snapPts && S.snapPts.plan === lvl().plan_id) return S.snapPts;
-  const data = S.drawings[lvl().plan_id], pts = [];
+  const data = S.drawings[lvl().plan_id], ends = [], mids = [];
   for (const grp of ["wall", "column", "stair", "door", "window"]) {
-    for (const f of data.groups[grp] || []) for (let k = 0; k < f.length - 1; k += 2) pts.push(f[k], f[k + 1]);
+    for (const f of data.groups[grp] || []) {
+      for (let k = 0; k < f.length - 1; k += 2) {
+        ends.push(f[k], f[k + 1]);
+        if (k + 3 < f.length) mids.push((f[k] + f[k + 2]) / 2, (f[k + 1] + f[k + 3]) / 2);
+      }
+    }
   }
-  S.snapPts = { plan: lvl().plan_id, xy: Float64Array.from(pts) };
+  S.snapPts = { plan: lvl().plan_id, xy: Float64Array.from(ends), mid: Float64Array.from(mids) };
   return S.snapPts;
 }
 
-/* The point under the cursor, snapped: grid intersections and columns first, then corners of the drawing. */
-function measurePoint(px, py, straight) {
-  const g = grid(), r = res(), m = S.measure;
-  let best = null;
-  const consider = (x, y, what, reach) => {
-    const [sx, sy] = toScreen(x, y), dd = Math.hypot(sx - px, sy - py);
-    if (dd <= reach && (!best || dd < best.dd)) best = { x, y, what, dd };
-  };
-  for (let i = 0; i < g.v.length; i++) for (let j = 0; j < g.h.length; j++) consider(g.v[i].pos, g.h[j].pos, ref(i, j), 12);
-  if (r && S.layers.cols) for (const c of r.columns) consider(c.x, c.y, c.id, 12);
-  if (!best && S.layers.arch) {
-    const xy = snapPoints().xy;
-    for (let k = 0; k < xy.length; k += 2) consider(xy[k], xy[k + 1], "drawing corner", 9);
+function setOsnap(on) {
+  S.osnap = !!on;
+  try { localStorage.setItem("oracle.osnap", S.osnap ? "1" : "0"); } catch { /* per-viewer nicety only */ }
+  const b = $("#osnapBtn");
+  if (b) b.classList.toggle("active", S.osnap);
+  if (S.step === "ga") {
+    const hint = $("#toolHint");
+    hint.textContent = S.osnap ? "Osnap on (F3)" : "Osnap off (F3)";
+    clearTimeout(S.hintTimer);
+    S.hintTimer = setTimeout(() => { hint.textContent = ""; }, 2000);
   }
+}
+
+/* The nearest object snap to the cursor, or null: grid intersections and column centres first, then the
+   drawing's endpoints and midpoints. kind: "int" | "cen" | "end" | "mid". */
+function osnapAt(px, py) {
+  if (!S.osnap) return null;
+  const g = grid(), r = res();
+  let best = null;
+  const consider = (x, y, what, kind, reach) => {
+    const [sx, sy] = toScreen(x, y), dd = Math.hypot(sx - px, sy - py);
+    if (dd <= reach && (!best || dd < best.dd)) best = { x, y, what, kind, dd };
+  };
+  for (let i = 0; i < g.v.length; i++) for (let j = 0; j < g.h.length; j++) consider(g.v[i].pos, g.h[j].pos, ref(i, j), "int", 12);
+  if (r && S.layers.cols) for (const c of r.columns) consider(c.x, c.y, c.id, "cen", 12);
+  if (!best && S.layers.arch && S.drawings[lvl().plan_id]) {
+    const sp = snapPoints();
+    for (let k = 0; k < sp.xy.length; k += 2) consider(sp.xy[k], sp.xy[k + 1], "endpoint", "end", 10);
+    for (let k = 0; k < sp.mid.length; k += 2) consider(sp.mid[k], sp.mid[k + 1], "midpoint", "mid", 10);
+  }
+  return best;
+}
+
+/* The CAD marker for a snap: square endpoint, triangle midpoint, cross intersection, circle centre. */
+function snapMarker(kind, x, y) {
+  const s = 6;
+  if (kind === "mid") return `<path class="m-snap" d="M${x} ${y - s - 1}L${x + s + 1} ${y + s}L${x - s - 1} ${y + s}Z"/>`;
+  if (kind === "int") return `<path class="m-snap" d="M${x - s} ${y - s}L${x + s} ${y + s}M${x + s} ${y - s}L${x - s} ${y + s}" style="fill:none;stroke-width:2"/>`;
+  if (kind === "cen") return `<circle class="m-snap" cx="${x}" cy="${y}" r="${s}"/>`;
+  return `<rect class="m-snap" x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}"/>`;
+}
+
+/* The point under the cursor for measuring, with object snap. */
+function measurePoint(px, py, straight) {
+  const m = S.measure, best = osnapAt(px, py);
   let [x, y] = best ? [best.x, best.y] : toWorld(px, py);
   if (straight && m && m.a && !m.b) {
     if (Math.abs(x - m.a[0]) > Math.abs(y - m.a[1])) y = m.a[1]; else x = m.a[0];
     return { p: [x, y], what: null, snapped: false };
   }
-  return { p: [x, y], what: best ? best.what : null, snapped: !!best };
+  return { p: [x, y], what: best ? best.what : null, snapped: !!best, kind: best && best.kind };
 }
 
 function drawMeasure() {
@@ -741,7 +878,7 @@ function drawMeasure() {
   let h = "";
   if (m.hover && !m.b) {
     const [hx, hy] = toScreen(...m.hover.p);
-    h += m.hover.snapped ? `<rect class="m-snap" x="${hx - 6}" y="${hy - 6}" width="12" height="12"/>` : `<circle class="m-dot" cx="${hx}" cy="${hy}" r="3"/>`;
+    h += m.hover.snapped ? snapMarker(m.hover.kind, hx, hy) : `<circle class="m-dot" cx="${hx}" cy="${hy}" r="3"/>`;
   }
   const end = m.a ? (m.b || (m.hover && m.hover.p)) : null;
   if (m.a && end) {
@@ -831,7 +968,7 @@ function setTool(t) {
     slab: "Click a bay to add or remove slab, or drag across several bays to fill them.",
     erase: "Click a column, beam or slab to remove it.",
     measure: "Click two points to measure. Snaps to grid intersections, columns and wall corners. Shift keeps it straight; Esc clears.",
-    grid: "Click where the new grid line should go, then choose vertical or horizontal and set its distance from a grid line.",
+    grid: "Click a grid line or its bubble to rename or delete it. Click anywhere else to add a new line (Osnap picks wall ends and midpoints).",
   };
   const hint = $("#toolHint");
   hint.textContent = hints[t] || "";
@@ -900,11 +1037,20 @@ function bindCanvas() {
       return;
     }
     if (S.tool === "grid") {
-      const [wx, wy] = gridSnap(toWorld(px, py));
-      const f = gridFrame();
+      const f = gridFrame(), on = axisAt(px, py);
+      if (on) {
+        $("#measureLayer").innerHTML = "";
+        pv.innerHTML = on.orient === "V" ? `<path class="hover-grid on" d="M${on.pos} ${f.y0 - f.m * 0.72}L${on.pos} ${f.y1 + f.m * 0.72}"/>`
+          : `<path class="hover-grid on" d="M${f.x0 - f.m * 0.72} ${on.pos}L${f.x1 + f.m * 0.72} ${on.pos}"/>`;
+        showTip(px, py, `Grid line ${on.label}: click to rename or delete it`);
+        return;
+      }
+      const hit = osnapAt(px, py);
+      const [wx, wy] = hit ? [hit.x, hit.y] : gridSnap(toWorld(px, py));
+      $("#measureLayer").innerHTML = hit ? snapMarker(hit.kind, ...toScreen(wx, wy)) : "";
       pv.innerHTML = `<path class="hover-grid" d="M${wx} ${f.y0 - f.m * 0.72}L${wx} ${f.y1 + f.m * 0.72}M${f.x0 - f.m * 0.72} ${wy}L${f.x1 + f.m * 0.72} ${wy}"/>`;
       const v = nearestAxis(g.v, wx), h = nearestAxis(g.h, wy);
-      showTip(px, py, `${v.label} ${fmtOff(wx - v.pos)} · ${h.label} ${fmtOff(wy - h.pos)}`);
+      showTip(px, py, `${hit ? hit.what + " · " : ""}${v.label} ${fmtOff(wx - v.pos)} · ${h.label} ${fmtOff(wy - h.pos)}`);
       return;
     }
     if (S.tool === "column") {
@@ -946,7 +1092,7 @@ function bindCanvas() {
 
   function showTip(px, py, text) { tip.textContent = text; tip.style.left = px + 14 + "px"; tip.style.top = py + 12 + "px"; tip.style.display = "block"; }
 
-  svg.addEventListener("pointerleave", () => { tip.style.display = "none"; if (!S.drag) $("#lPreview").innerHTML = ""; if (S.measure) { S.measure.hover = null; drawMeasure(); } });
+  svg.addEventListener("pointerleave", () => { tip.style.display = "none"; if (!S.drag) $("#lPreview").innerHTML = ""; if (S.measure) { S.measure.hover = null; drawMeasure(); } if (S.tool === "grid") $("#measureLayer").innerHTML = ""; });
 
   svg.addEventListener("pointerup", async (e) => {
     const d = S.drag;
@@ -964,7 +1110,14 @@ function bindCanvas() {
       return;
     }
     if (d.pan) { if (!d.moved && S.tool === "select") { S.sel = null; drawSelection(); renderSide(); } return; }
-    if (S.tool === "grid") { if (!d.moved) openGridPop(gridSnap(toWorld(px, py)), e.clientX, e.clientY); return; }
+    if (S.tool === "grid") {
+      if (d.moved) return;
+      const on = axisAt(px, py);
+      if (on) { openAxisPop(on, e.clientX, e.clientY); return; }
+      const hit = osnapAt(px, py);
+      openGridPop(hit ? [hit.x, hit.y] : gridSnap(toWorld(px, py)), e.clientX, e.clientY);
+      return;
+    }
     if (S.tool === "column") { const n = nearestNode(px, py); if (n) edit({ op: "column", ref: ref(n.i, n.j) }); return; }
     if (S.tool === "beam") {
       if (d.moved && d.start) {
@@ -988,6 +1141,7 @@ function bindCanvas() {
     const r = res();
     if (S.tool === "erase") {
       if (t.dataset.kind === "slab") { const s = r.slabs.find((x) => x.id === t.dataset.id); edit({ op: "delete", key: `slab:${s.id}`, bays: s.bays }); }
+      else if (t.dataset.kind === "opening") edit({ op: "opening", bay: t.dataset.id, kind: null });
       else edit({ op: "delete", key: t.dataset.key });
       return;
     }
@@ -1143,8 +1297,9 @@ function renderDetails() {
     return;
   }
   const r = res();
+  if (S.sel.kind === "opening") { renderOpening(el, o); return; }
   const related = r.issues.filter((i) => i.element === o.id);
-  const by = o.source === "engineer" ? "You" : o.source === "ai" ? "Claude" : "";
+  const by = o.source === "engineer" ? "You" : o.source === "ai" ? "Claude" : o.source === "drawing" ? "The existing GA" : "";
   const opts = (vals, cur, label = (v) => v) => [...new Set([...vals, cur])].sort((a, b) => a - b)
     .map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${label(v)}</option>`).join("");
   const colLong = (b) => { const out = []; for (let h = b; h <= 4 * b; h += b === 225 ? 75 : 50) out.push(h); return b === 225 ? [225, 300, 350, 450] : out; };      // 225 wide stops at 450, then the column widens
@@ -1178,7 +1333,8 @@ function renderDetails() {
         .concat((S.snap.uses || []).filter((u) => u.key !== "default").map((u) => `<option value="${u.key}" ${o.use_from === "engineer" && o.use === u.key ? "selected" : ""}>${esc(u.label)}${u.qk != null ? ` (${u.qk} kN/m²)` : ""}</option>`)).join("")}</select>
         <div class="small muted" style="margin-top:4px">Imposed load ${o.qk != null ? `<b>${o.qk} kN/m²</b>` : o.use === "roof" ? "the roof's (design basis)" : "the design basis default"} (BS 6399-1 Table 1)${o.use_from === "plan" && o.rooms && o.rooms.length ? ` · from “${esc(o.rooms.map((r) => r[1]).join("”, “"))}” in the panel` : ""}${o.use_from === "nearby" && o.rooms && o.rooms.length ? ` · from the nearest room name in sight, “${esc(o.rooms.map((r) => r[1]).join("”, “"))}”: check it` : ""}${o.use_from === "engineer" ? " · set by you" : ""}</div></dd>
       <dt>Bays</dt><dd>${o.bays.length}</dd><dt>Free edges</dt><dd>${o.free_edges.length ? esc(o.free_edges.join(", ")) : "none, beams all round"}</dd>
-      <dt>Placed by</dt><dd>${by}</dd><dt>Thickness</dt><dd>${sizeEdit(`slab:${o.id}`, [0, o.thickness], o.thickness === 150 ? "initial" : "engineer", true)}</dd></dl>`;
+      <dt>Placed by</dt><dd>${by}</dd><dt>Thickness</dt><dd>${sizeEdit(`slab:${o.id}`, [0, o.thickness], o.thickness === 150 ? "initial" : "engineer", true)}</dd>
+      <dt>Opening</dt><dd><button class="btn small" id="toVoid">Mark as void</button> <button class="btn small" id="toStair">Mark as stair</button></dd></dl>`;
   }
   const why = o.reason ? `<div class="why"><b>${o.source === "ai" ? "Claude’s reason" : "Note"}:</b> ${esc(o.reason)}</div>` : "";
   const iss = related.map((i) => `<div class="issue ${i.severity}"><span class="ic">!</span><div class="m">${esc(i.message)}</div></div>`).join("");
@@ -1202,6 +1358,27 @@ function renderDetails() {
   if ($("#useSel")) $("#useSel").onchange = () => edit({ op: "slab_use", bays: o.bays, use: $("#useSel").value || null });
   $("#zoomSel").onclick = () => select(S.sel, true);
   $("#delSel").onclick = () => { const s = S.sel; S.sel = null; edit(s.kind === "slab" ? { op: "delete", key: `slab:${o.id}`, bays: o.bays } : { op: "delete", key: o.key }); };
+  const markBays = (kind) => { S.sel = null; edit({ op: "opening", bays: o.bays.map(([i, j]) => bayName(i, j)), kind }); };
+  if ($("#toVoid")) $("#toVoid").onclick = () => markBays("void");
+  if ($("#toStair")) $("#toStair").onclick = () => markBays("stair");
+}
+
+/* A void or stairwell: no slab in the bay. The engineer can change which it is, or fill it with slab. */
+function renderOpening(el, o) {
+  const from = o.source === "drawing" ? "Read from the existing GA" : o.source === "engineer" ? "Marked by you" : "";
+  el.innerHTML = `<div class="details"><div class="kind">${o.kind === "stair" ? "Stairwell" : "Void"}</div><h2>${esc(o.bay)}</h2>
+    <dl><dt>Bay</dt><dd>${esc(o.bay)}, ${((o.rect[2] - o.rect[0]) / 1000).toFixed(2)} × ${((o.rect[3] - o.rect[1]) / 1000).toFixed(2)} m</dd>
+    <dt>Slab</dt><dd>None: ${o.kind === "stair" ? "the staircase is designed and detailed on its own (S-501)" : "an opening in the floor"}</dd>
+    ${from ? `<dt>From</dt><dd>${from}</dd>` : ""}</dl>
+    ${o.reason ? `<div class="why"><b>Note:</b> ${esc(o.reason)}</div>` : ""}
+    <div class="acts" style="margin-top:12px">
+      <button class="btn small" id="opSwap">Make it a ${o.kind === "stair" ? "void" : "stair"}</button>
+      <button class="btn small" id="opSlab">Fill with slab</button>
+      <button class="btn small" id="opClear" style="color:var(--err)">Clear the mark</button></div></div>`;
+  const go = (body) => { S.sel = null; edit({ op: "opening", bay: o.bay, ...body }); };
+  $("#opSwap").onclick = () => { S.sel = { kind: "opening", id: o.bay, level: S.level }; edit({ op: "opening", bay: o.bay, kind: o.kind === "stair" ? "void" : "stair" }); };
+  $("#opSlab").onclick = () => { S.sel = null; edit({ op: "slab", bay: o.bay, on: true }); };
+  $("#opClear").onclick = () => go({ kind: null });
 }
 
 /* ------------------------------------------------------------------ grid lines of your own */
@@ -1250,13 +1427,53 @@ function openGridPop([wx, wy], cx, cy) {
   el.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => gridEdit({ op: "remove", label: b.dataset.rm }));
 }
 
+/* The grid line under the cursor (on the line or its bubbles), or null. */
+function axisAt(px, py, reach = 6) {
+  const g = grid();
+  let best = null;
+  for (const a of g.v) {
+    const d = Math.abs(toScreen(a.pos, 0)[0] - px);
+    if (d <= reach && (!best || d < best.d)) best = { a, d };
+  }
+  for (const a of g.h) {
+    const d = Math.abs(toScreen(0, a.pos)[1] - py);
+    if (d <= reach && (!best || d < best.d)) best = { a, d };
+  }
+  return best && best.a;
+}
+
+function openAxisPop(a, cx, cy) {
+  const el = $("#gridPop");
+  const extra = (S.snap.extra_axes || []).some((x) => x.label === a.label);
+  el.innerHTML = `<h3>Grid line ${esc(a.label)}</h3>
+    <div class="small muted">${a.orient === "V" ? "Vertical" : "Horizontal"}, ${extra ? "added in Studio" : "from the drawing"}. Columns, beams and slabs on it keep up with a new name.</div>
+    <label class="gp-label"><span>New label</span><input id="gpR" maxlength="6" value="${esc(a.label)}"></label>
+    <div class="row-btns" style="justify-content:flex-start"><button class="btn primary small" id="gpRename">Rename</button>
+      <button class="btn small danger" id="gpDel">Delete line</button><button class="btn small" id="gpCancel">Cancel</button></div>`;
+  el.hidden = false;
+  const W = window.innerWidth, H = window.innerHeight;
+  el.style.left = Math.min(cx + 12, W - 350) + "px";
+  el.style.top = Math.min(cy + 12, H - el.offsetHeight - 12) + "px";
+  const inp = $("#gpR");
+  inp.focus(); inp.select();
+  const rename = () => { const to = inp.value.trim(); if (to && to !== a.label) gridEdit({ op: "rename", label: a.label, to }); else closeGridPop(); };
+  inp.onkeydown = (e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") closeGridPop(); };
+  $("#gpRename").onclick = rename;
+  $("#gpCancel").onclick = closeGridPop;
+  $("#gpDel").onclick = () => {
+    if (!confirm(`Delete grid line ${a.label}? Beams along it go, and beams and slabs it split are joined again. Undo brings it back.`)) return;
+    gridEdit({ op: "remove", label: a.label });
+  };
+}
+
 async function gridEdit(body) {
   try {
     const r = await api("POST", "/api/grid", body);
     setSnap(r);
     closeGridPop();
     drawGrid(); drawGA(); drawScreen(); renderRail(); renderSide(); updateEmpty();
-    toast(body.op === "remove" ? `Removed grid line ${body.label}.` : `Added grid line ${r.added}. Beams and slabs it crosses are split at it.`);
+    toast(body.op === "remove" ? `Deleted grid line ${body.label}.` : body.op === "rename" ? `Renamed grid line ${body.label} to ${body.to}.`
+      : `Added grid line ${r.added}. Beams and slabs it crosses are split at it.`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1339,6 +1556,7 @@ function bind() {
   ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
   dz.addEventListener("drop", (e) => e.dataTransfer.files[0] && uploadFile(e.dataTransfer.files[0]));
   $("#toGaBtn").onclick = () => setStep("ga");
+  ["#importGaBtn", "#importGaBtn2", "#importGaBtn3"].forEach((s) => { if ($(s)) $(s).onclick = importGA; });
   $("#restartBtn").onclick = restartStudio;
   $("#aiDot").onclick = () => { if (S.status && !S.status.ai) { setStep("home"); $("#keyInput").focus(); } };
   $("#connectCard").onsubmit = async (e) => {
@@ -1356,6 +1574,8 @@ function bind() {
   };
   $$("#toolbar [data-tool]").forEach((b) => b.onclick = () => setTool(b.dataset.tool));
   $("#toolbar [data-action=fit]").onclick = () => { fitView(); applyView(); };
+  $("#osnapBtn").onclick = () => setOsnap(!S.osnap);
+  setOsnap(S.osnap);
   $$("#sideTabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
   $("#composer").onsubmit = (e) => { e.preventDefault(); if (!S.job) sendMessage($("#chatInput").value); };
   $("#chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
@@ -1376,6 +1596,7 @@ function bind() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undoRedo(e.shiftKey ? "redo" : "undo"); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); undoRedo("redo"); return; }
     if (typing || S.step !== "ga" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "F3") { e.preventDefault(); setOsnap(!S.osnap); return; }
     const tools = { v: "select", c: "column", b: "beam", s: "slab", e: "erase", m: "measure", g: "grid" };
     if (tools[e.key.toLowerCase()]) setTool(tools[e.key.toLowerCase()]);
     if (e.key.toLowerCase() === "f") { fitView(); applyView(); }
@@ -1383,7 +1604,7 @@ function bind() {
       if (S.tool === "measure" && S.measure && S.measure.a) { S.measure = null; drawMeasure(); return; }
       S.sel = null; drawSelection(); setTool("select");
     }
-    if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { const o = findSel(S.sel); if (o) { const s = S.sel; S.sel = null; edit(s.kind === "slab" ? { op: "delete", key: `slab:${o.id}`, bays: o.bays } : { op: "delete", key: o.key }); } }
+    if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { const o = findSel(S.sel); if (o) { const s = S.sel; S.sel = null; edit(s.kind === "slab" ? { op: "delete", key: `slab:${o.id}`, bays: o.bays } : s.kind === "opening" ? { op: "opening", bay: o.bay, kind: null } : { op: "delete", key: o.key }); } }
     const n = parseInt(e.key, 10);
     if (n >= 1 && n <= (S.snap ? S.snap.levels.length : 0)) { S.level = n - 1; S.sel = null; renderGA(false); }
   });
@@ -1416,4 +1637,24 @@ window.addEventListener("hashchange", () => {
     }
     else setStep("home");
   } catch (e) { toast("Oracle Studio's server is not responding: " + e.message, true); setStep("home"); }
+})();
+
+/* Dark mode: the moon / sun button in the top bar. The choice is kept in this browser; until one is made, Studio
+   follows the system's setting (the head of index.html applies it before the page paints). */
+(function themeToggle() {
+  const btn = document.getElementById("themeBtn");
+  if (!btn) return;
+  const show = () => {
+    const dark = document.documentElement.dataset.theme === "dark";
+    btn.title = dark ? "Light mode" : "Dark mode";
+    btn.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+    btn.setAttribute("aria-pressed", String(dark));
+  };
+  btn.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("oracle-theme", next); } catch (e) { /* private window: this session only */ }
+    show();
+  });
+  show();
 })();

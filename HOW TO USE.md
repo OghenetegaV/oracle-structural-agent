@@ -25,19 +25,21 @@ The first time, the home screen shows **Connect Claude**. Paste your API key and
 ### 1. Drawing
 Drop a `.dwg` or `.dxf` onto the page, or pick one from **Recent drawings**. Drawings you have already worked on say **GA in progress**: click Continue to carry on where you stopped.
 
+To **delete a project**, click the bin beside it. **Delete the project** removes everything Studio made for that drawing (GA, design, STAAD files, details, exports) and keeps the drawing so you can start again; **Project and drawing file** removes the drawing too. This cannot be undone.
+
 If the drawing is **already a structural GA** (views titled General Arrangement, column and beam layers, no walls), Studio says so and asks what you want:
 
-- **Use this GA**: Studio reads its grid, columns, beams and slabs (each GA view becomes a framing level; slab wherever beams close an area, openings marked with an X or the word VOID left open, no roof slab unless one is drawn) and takes you to the GA step. From there, check it and go to Design.
+- **Use this GA**: Studio reads its grid, levels, columns, beams, slabs, voids and staircases and takes you to the GA step. Each GA view becomes a framing level named in the drawing's own words (FIRST FLOOR, PENT FLOOR, ROOF). Slab is read wherever beams close an area; where the GA labels its panels (PANEL 1, PANEL 2...), only labelled areas are slab, so a pergola framed by beams stays open. An area crossed with an X or marked VOID is a **void**; one with a staircase drawn in it, or marked STAIR, is a **stairwell** (and goes to the staircase design). On a roof an X just means no slab. The Assistant tab then lists what to check: beams drawn off the grid (with where they are, e.g. "a 5.1 m beam 514 mm below grid 22``"), labelled areas left open, and anything odd about the grid.
 - **Create a new GA**: Studio treats the drawing as architecture and you carry on to Plans as usual.
 
-Studio asks only once per drawing.
+Studio asks only once per drawing. If it did not spot that your drawing is a GA, use **This drawing is already a GA: import it** on the Plans step, or **Import GA from the drawing** on the GA step, at any time (Undo brings back the layout you had).
 
 ### 2. Plans
-Studio shows the whole sheet and ticks the main floor plans it found (it leaves out blow-ups, furniture plans, elevations and sections). Tick or untick views, or click them on the sheet, and use the arrows to put the floors in order from bottom to top.
+Studio shows the whole sheet and ticks the main floor plans it found (it leaves out blow-ups, furniture plans, elevations and sections). Tick or untick views, or click them on the sheet, and use the arrows to put the floors in order from bottom to top. To **rename** a view, click the pencil beside its name (or double-click the name), type, and press Enter; a name that says the floor ("Second floor plan") also tells Studio which level it is. The drawing's own title is shown underneath.
 
 Each ticked floor gets its own **framing level**. Its columns rise through that floor, and its beams and slab make the floor above. So the ground floor plan carries the **first floor framing**, and the top floor carries the **roof framing**. The roof plan is shown to Claude so it knows the roof shape.
 
-The grid card tells you whether the structural grid was read from the drawing or had to be worked out from the walls. Everything Claude places snaps to this grid.
+The grid card tells you whether the structural grid was read from the drawing or had to be worked out from the walls. Everything Claude places snaps to this grid. Studio reads each line's label from its bubble, even when a bubble has been nudged off its line; lines with no bubble are left out unless beams run along them, and anything it had to decide (two bubbles that disagree, two lines only a few mm apart) is listed so you can check it.
 
 ### 3. General arrangement
 The first time, press **Generate the GA**. You can tell Claude anything first ("keep spans under 6 m", "the courtyard stays open"). It usually takes 2 to 6 minutes, and you can watch Claude's reasoning as it works. Tick **Take extra care** for a slower, more careful pass.
@@ -45,7 +47,7 @@ The first time, press **Generate the GA**. You can tell Claude anything first ("
 When it's done:
 
 - **Claude's scheme** (Assistant tab) explains the layout and what it was unsure about.
-- **Checks** lists what Oracle found wrong or worth a look: beams with nothing to sit on, long spans, columns standing in rooms or stairs, walls above with no beam under them, columns with nothing below. Click one to jump to it on the drawing.
+- **Checks** lists what Oracle found wrong or worth a look: beams with nothing to sit on, long spans, columns standing in rooms or stairs, walls above with no beam under them, columns with nothing below. Short beams that run out from a column to a free end are recognised as **cantilevers** (a note, not an error); a beam resting on a cantilever's tip, or a corner held only by beams, is a warning to check. Click one to jump to it on the drawing.
 - **Schedule** lists every column, beam and slab panel with its size. Click a row to find it.
 - **Details** shows the selected element: why Claude put it there, its span or load, and its size, which you can change.
 
@@ -57,9 +59,12 @@ Changing the GA by hand (keyboard shortcut in brackets):
 | **Column** (C) | Click a grid intersection to add or remove a column. |
 | **Beam** (B) | Click a grid segment to add or remove a beam, or drag from one intersection to another along a grid line. |
 | **Slab** (S) | Click a bay to add or remove slab, or drag across several bays. |
-| **Grid** (G) | Add a grid line of your own. Click where it should go, choose vertical or horizontal, set its distance from any grid line (e.g. 1 500 mm right of 3) and, if you like, its label (else 3a). Beams and slabs it crosses are split at it, so you can put columns and beams on it. The same box lists the lines you added, each with **remove** (refused while a column stands on it). Undo works too. |
-| **Erase** (E) | Click a column, beam or slab to remove it. |
-| **Measure** (M) | Click two points to get the distance, with Δx and Δy. It snaps to grid intersections, columns and wall corners; hold Shift to keep the line straight; Esc clears it. |
+| **Grid** (G) | **Add** a grid line: click where it should go (Osnap picks wall ends and midpoints), choose vertical or horizontal, set its distance from any grid line (e.g. 1 500 mm right of 3) and, if you like, its label (else 3a). Beams and slabs it crosses are split at it. **Rename or delete** any grid line, from the drawing or your own: click the line or its bubble. Everything on a renamed line follows it; a delete is refused while a column stands on the line. Undo works too. |
+| **Erase** (E) | Click a column, beam, slab, void or stairwell to remove it. |
+| **Measure** (M) | Click two points to get the distance, with Δx and Δy. Hold Shift to keep the line straight; Esc clears it. |
+| **Osnap** (F3) | Turns object snap on or off: grid intersections (cross), column centres (circle), wall, door, window and stair ends (square) and midpoints (triangle). Used by Measure and when placing a grid line. |
+
+**Voids and stairwells** show as crossed bays labelled VOID (grey) or STAIR (orange). Select a slab panel and use **Mark as void** or **Mark as stair** to make one; select a void or stairwell to switch it, fill it with slab, or clear it.
 
 Grid-to-grid dimensions (bay by bay, and overall) run along the top and left of the plan, and are in the exported DXF and pictures too. Use the **Show** list on the left to turn off anything you don't need, including the architecture itself, the dimensions and the room names.
 
@@ -111,13 +116,25 @@ A panel covering several uses gets the heaviest. A room's name is usually writte
 
 STAAD.Pro V8i cannot do BS 8110 concrete design in the background, so the design (and the bar choices the detail drawings need) is Oracle's. Pattern loading and wind are not included yet.
 
+**Staircases.** On the Staircases tab each stair type shows what Studio read from the plan (the kind of stair, its flights and winders), its design flight by flight, and its **structural scheme**, which you can change there:
+- flights span along with their landings, to the blockwalls under the landings (the office's default);
+- landings span across on their side walls;
+- flights span across between walls;
+- or the steps cantilever from a wall.
+
+The stair is redesigned at once (no STAAD run needed). Make the details again to draw it.
+
 ### 5. Details (the detail drawings)
-Fill in the **Title block** card first. It holds the project title, location, and who drew, checked and approved the drawings, with dates, and appears on every sheet. The company logo, client logo and project code boxes are left empty for you to fill in on the drawing.
+The Details step makes the whole drawing set on your office's A3 sheet: the **starter pages** (S-001: the drawing list, and your general note exactly as your office writes it), the **general arrangement** of every level (S-010), and the foundation, column, staircase, slab and beam details. In each DXF every sheet is a layout (a tab at the bottom in AutoCAD) with your title block and a viewport onto the full-size drawing in model space; the scale on each sheet is its A3 scale (1:100 for the detail sheets).
+
+Fill in the **Title block** card. It holds the project title, location, project code, and who drew, checked and approved the drawings, with dates, and appears on every sheet. You can change it at any time, even while the drawings are being made: the drawings already made take the change at once, on every sheet, without being remade. The company and client logo boxes are left empty for you to fill in on the drawing.
+
+Levels on the column and staircase drawings are from natural ground (NGL +0.00), with the ground floor slab at the DPC. Set how far the ground floor is above natural ground on the Design step (**Ground floor (DPC) above natural ground**, 0.60 m unless changed).
 
 Press **Make the detail drawings**. From the Design step's results, Oracle designs what STAAD does not:
 - the pad footings, from the support reactions and the soil's bearing pressure;
 - every slab panel, with the BS 8110 Table 3.14 and 3.12 coefficients;
-- the staircases, laid out as dog-legs in the stair zones of the plans.
+- the staircases, read from the plans: straight, dog-leg, quarter-turn, three-flight, round a spine wall, with landings or winders. A stair that cannot be read is laid out as the office's dog-leg, and a spiral stair is reported for specialist design.
 
 It then details every member to BS 8110, BS 8666 and the Standard Method of Detailing:
 
@@ -127,7 +144,7 @@ It then details every member to BS 8110, BS 8666 and the Standard Method of Deta
 | S-201 Beams | Every continuous beam in elevation with its support bars, hangers, bottom bars and link zones, and its sections. Identical beams are drawn once and the others listed as similar |
 | S-301 Columns | Column types from footing to roof: elevations with kickers, laps and link zones, and a section of every storey |
 | S-401 Slabs | Bottom and top reinforcement plans of each floor, typical support details, and a schedule of the panels with their design |
-| S-501 Staircases | A plan of each stair type and a section through each flight, with the bars at the kinks, and the design summary |
+| S-501 Staircases | For each stair type: its arrangement and reinforcement plans as drawn, a section along every flight (and across it where it spans across), and the quantity table |
 
 Every drawing has its notes, title block and **bar bending schedule** (on the drawing and as a CSV for Excel). Pick a drawing to page through its sheets (the first view of a sheet takes a few seconds to draw). Download each DXF and schedule, or everything in one **ZIP**.
 
@@ -194,3 +211,8 @@ The earlier step-by-step wizard (STAAD.Pro analysis, member design, detailing) i
 ## If something goes wrong
 
 Studio explains errors in plain words at the bottom right of the page. If the page itself looks broken, keep the black Studio window open, take a screenshot of it and of the page, and report both.
+
+
+## Dark mode
+
+The moon button in the top bar switches Studio to dark (the sun button switches back). Studio remembers your choice on this computer; until you choose, it follows Windows' own setting. The drawing sheets stay white, as they print.

@@ -48,6 +48,7 @@ INITIAL_ROOF_BEAM = (225, 300)
 INITIAL_SLAB = 150
 SPAN_WARN_MM = 7500.0
 SPAN_LIMIT_MM = 10000.0
+CANTILEVER_MAX_MM = 3000.0          # longer than this, a beam with a free end is not taken for a cantilever
 SLAB_SPAN_WARN_MM = 6000.0
 WALL_NEAR_MM = 300.0
 WALL_THICKNESS = 225.0         # blockwork walls the columns sit in; a column's faces are kept flush with them
@@ -75,6 +76,7 @@ class LevelGA:
     sizes: dict = field(default_factory=dict)       # element key -> [b, h], replacing the initial size
     sized_by: dict = field(default_factory=dict)    # element key -> "design" | "engineer" (who set sizes[key])
     notes: str = ""
+    openings: dict = field(default_factory=dict)    # bay name -> {"kind": "void" | "stair", "reason", "source"}: no slab
 
     @property
     def is_roof(self) -> bool:
@@ -93,12 +95,26 @@ class LevelGA:
 
     def to_dict(self) -> dict:
         return {"plan_id": self.plan_id, "name": self.name, "prefix": self.prefix, "columns": self.columns,
-                "beams": self.beams, "slabs": self.slabs, "sizes": self.sizes, "sized_by": self.sized_by, "notes": self.notes}
+                "beams": self.beams, "slabs": self.slabs, "sizes": self.sizes, "sized_by": self.sized_by, "notes": self.notes,
+                "openings": self.openings}
 
     @classmethod
     def from_dict(cls, d: dict) -> "LevelGA":
         return cls(d["plan_id"], d["name"], d["prefix"], dict(d.get("columns", {})), dict(d.get("beams", {})),
-                   dict(d.get("slabs", {})), dict(d.get("sizes", {})), dict(d.get("sized_by", {})), d.get("notes", ""))
+                   dict(d.get("slabs", {})), dict(d.get("sizes", {})), dict(d.get("sized_by", {})), d.get("notes", ""),
+                   dict(d.get("openings", {})))
+
+    def set_opening(self, grid: Grid, bay: str, kind: Optional[str]) -> None:
+        """Mark a bay as a void or a stair (it then has no slab), or clear the mark (kind None)."""
+        if bay not in _bays(grid):
+            raise ValueError(f"{bay} is not a grid bay.")
+        if kind is None:
+            self.openings.pop(bay, None)
+            return
+        if kind not in ("void", "stair"):
+            raise ValueError("An opening is a void or a stair.")
+        self.slabs.pop(bay, None)
+        self.openings[bay] = {"kind": kind, "reason": "Marked by the engineer.", "source": "engineer"}
 
     # --- edits, all on the grid ------------------------------------------------------------------------------
 
@@ -145,6 +161,7 @@ class LevelGA:
             on = bay not in self.slabs
         if on:
             self.slabs[bay] = {"reason": reason or "Placed by the engineer.", "source": source}
+            self.openings.pop(bay, None)
         else:
             self.slabs.pop(bay, None)
         return on
@@ -158,6 +175,7 @@ class LevelGA:
         for i in range(i0, i1):
             for j in range(j0, j1):
                 self.slabs[grid.bay_name(i, j)] = {"reason": reason, "source": source}
+                self.openings.pop(grid.bay_name(i, j), None)
                 n += 1
         return n
 
@@ -389,6 +407,35 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
         for n in (m[2], m[3]):
             ends_on_line[(m[0], m[1], n)] = ends_on_line.get((m[0], m[1], n), 0) + 1
     members.sort(key=lambda m: (0 if m[0] == "H" else 1, -grid.h[m[1]].pos if m[0] == "H" else grid.v[m[1]].pos, m[2]))
+
+    def ends_of(m):
+        orient, axis, s, e = m
+        return ((axis, s), (axis, e)) if orient == "V" else ((s, axis), (e, axis))
+
+    # cantilevers: a short beam with one free end, held at the other by a column or by the beam line carrying on
+    # through it. Their free ends: node -> the cantilever's member index
+    cantilever_tip: dict = {}
+    for k, m in enumerate(members, start=1):
+        a, b = ends_of(m)
+        free = [n for n in (a, b) if not supported(n[0], n[1], m[0])]
+        if len(free) != 1:
+            continue
+        held = b if free[0] == a else a
+        pa, pb = grid.node(*a), grid.node(*b)
+        n_held = held[1] if m[0] == "V" else held[0]
+        carried_on = has_col(*held) or ends_on_line.get((m[0], m[1], n_held), 0) > 1
+        if carried_on and math.hypot(pb[0] - pa[0], pb[1] - pa[1]) <= CANTILEVER_MAX_MM:
+            cantilever_tip.setdefault(free[0], []).append(k)
+    # beams with a free end: which meet at each free node, and whether each is held at its other end
+    free_at: dict = {}
+    held_elsewhere: dict = {}
+    for k, m in enumerate(members, start=1):
+        a, b = ends_of(m)
+        for end, other in ((a, b), (b, a)):
+            if not supported(end[0], end[1], m[0]):
+                free_at.setdefault(end, []).append(k)
+                held_elsewhere[(k, end)] = supported(other[0], other[1], m[0]) or other in cantilever_tip
+    corner_told: set = set()
     beams_out = []
     for k, (orient, axis, s, e) in enumerate(members, start=1):
         if orient == "V":
@@ -417,13 +464,29 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
         elif span > SPAN_WARN_MM:
             issues.append(Issue("warning", f"{bid} spans {span / 1000:.1f} m; expect the design to need a deeper beam than "
                                            f"{section[1]} mm. A column in between would help if the architecture allows it.", mid, bid))
+        beams_out[-1]["cantilever"] = k in cantilever_tip.get(a, []) or k in cantilever_tip.get(b, [])
         for end in (a, b):
             if not supported(end[0], end[1], orient):
                 perp = _perpendicular_beams(grid, beam_segs, end, orient)
-                if perp == 0:
+                tips = cantilever_tip.get(end, [])
+                if k in tips:
+                    issues.append(Issue("info", f"{bid} cantilevers {span / 1000:.2f} m to a free end at {grid.ref(*end)}.",
+                                        grid.node(*end), bid))
+                elif tips:
+                    issues.append(Issue("warning", f"{bid} is carried at {grid.ref(*end)} by the tip of the cantilever "
+                                                   f"{level.prefix}B{tips[0]}: check that cantilever for the load.", grid.node(*end), bid))
+                elif perp == 0:
                     issues.append(Issue("error", f"{bid} ends at {grid.ref(*end)} with no column and no beam to sit on.",
                                         grid.node(*end), bid))
+                elif end in corner_told:
+                    continue                                        # one message for the corner, not one per beam
+                elif all(held_elsewhere[(m, end)] for m in free_at.get(end, [])):
+                    corner_told.add(end)
+                    issues.append(Issue("warning", f"Beams meet at {grid.ref(*end)} with no column: each is held at its other "
+                                                   "end, so the corner hangs on them (a grillage). Check them, or add a column.",
+                                        grid.node(*end), bid))
                 else:
+                    corner_told.add(end)
                     issues.append(Issue("error", f"Beams meet at {grid.ref(*end)} with no column under them: add a column "
                                                  f"there or continue one beam through.", grid.node(*end), bid))
 
@@ -545,7 +608,8 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
             else:
                 issues.append(Issue("warning", f"{cid} at {ref} has no column below it: its load needs a transfer beam.", (x, y), cid))
         if facts is not None:
-            if facts.walls and min(_dist_point_seg((x, y), a, b) for a, b in facts.walls) > WALL_NEAR_MM:
+            # only on a plan with walls to speak of: a GA drawing (a stray wall line or two) has none to be free of
+            if len(facts.walls) >= 12 and min(_dist_point_seg((x, y), a, b) for a, b in facts.walls) > WALL_NEAR_MM:
                 room = _room_at(facts, x, y)
                 issues.append(Issue("warning", f"{cid} at {ref} stands free of any wall{f' (in {room})' if room else ''}: "
                                                "check it with the architect.", (x, y), cid))
@@ -590,9 +654,18 @@ def analyse_level(level: LevelGA, grid: Grid, facts: Optional[PlanFacts], above:
 
     order = {"error": 0, "warning": 1, "info": 2}
     issues.sort(key=lambda s: order[s.severity])
+    bays = _bays(grid)
+    openings_out = []
+    for name, meta in level.openings.items():
+        if name in bays:
+            i, j = bays[name]
+            openings_out.append({"bay": name, "cell": [i, j], "kind": meta.get("kind", "void"), "source": meta.get("source", ""),
+                                 "reason": meta.get("reason", ""),
+                                 "rect": [grid.v[i].pos, grid.h[j].pos, grid.v[i + 1].pos, grid.h[j + 1].pos]})
     return {"plan_id": level.plan_id, "name": level.name, "prefix": level.prefix, "columns": cols_out, "beams": beams_out,
-            "slabs": slabs_out, "issues": [s.to_dict() for s in issues], "notes": level.notes, "column_loads": loads,
+            "slabs": slabs_out, "openings": openings_out, "issues": [s.to_dict() for s in issues], "notes": level.notes, "column_loads": loads,
             "counts": {"columns": len(cols_out), "beams": len(beams_out), "slabs": len(slabs_out),
+                       "voids": sum(o["kind"] == "void" for o in openings_out), "stairs": sum(o["kind"] == "stair" for o in openings_out),
                        "errors": sum(s.severity == "error" for s in issues), "warnings": sum(s.severity == "warning" for s in issues)}}
 
 

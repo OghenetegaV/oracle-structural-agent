@@ -1,11 +1,13 @@
 """Oracle Studio — Detail Drawing Sheets
 
 Purpose:
-    Neat, plottable detail drawings in DXF: A1 sheets at a stated scale, each with a frame, a title block and
-    a notes panel; views laid out left to right, top to bottom, each at its own scale (an elevation at 1:50
-    and its sections at 1:25 on the same sheet) with its title and scale underneath; and the drawing marks of
-    the Standard Method of Detailing: bar callouts on leaders, section marks, dimension lines that always show
-    the true length, concrete hatching, and layers with proper plot line weights.
+    Neat, plottable detail drawings in DXF, set out as the office sets out its own: everything drawn full size in
+    model space, and every sheet a paper-space layout on the office's A3 sheet template (its frame, notes,
+    legend, revisions and title block, copied from the office's own drawing: templates/a3_sheet.dxf) with a
+    viewport onto that sheet's part of the model at the sheet's scale. Views are laid out left to right, top to
+    bottom; and the drawing marks of the Standard Method of Detailing: bar callouts on leaders, section marks,
+    dimension lines that always show the true length, concrete hatching, and layers with proper plot line
+    weights.
 
 Role in Oracle:
     Shared by all five detail drawings. The drawings say what to draw; this says how it looks.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from pathlib import Path
 from typing import Optional
 
 import ezdxf
@@ -33,9 +36,16 @@ from .style import DIMSTYLE as HOUSE_DIMSTYLE, LAYERS as HOUSE_LAYERS, SIZE as H
 from .style import TEXT_STYLES as HOUSE_TEXT
 
 A1 = (841.0, 594.0)
+A3 = (420.0, 297.0)
 MARGIN = 10.0
 TITLE_W, TITLE_H = 180.0, 104.0
 NOTES_W = 180.0
+# The office's A3 sheet (templates/a3_sheet.dxf, paper mm): the viewport onto the model sits left of the notes and
+# title block strip. Sheets are laid out in "A1 mm" (the scale s the drawings are sized for, as 1:s on A1); the A3
+# sheet shows the same at 1:2s, as the office's own sheets do (their 1:100 on A3).
+VP_BOX = (1.14, 9.10, 336.47, 293.62)
+PAPER = 2
+TEMPLATE = Path(__file__).resolve().parent / "templates" / "a3_sheet.dxf"
 
 LAYERS = {                     # name: (colour, lineweight in 1/100 mm, linetype)
     "S-DETL-CONC": (7, 35, "CONTINUOUS"),
@@ -55,11 +65,12 @@ LAYERS = {                     # name: (colour, lineweight in 1/100 mm, linetype
 
 
 class View:
-    """A drawing view: local real-size millimetres mapped onto the sheet at the view's own scale."""
+    """A drawing view. Everything is drawn at its true size in millimetres (1:1 in the DXF); only text, symbols
+    and the sheet round the view are sized for the sheet's plot scale."""
 
     def __init__(self, dwg: "Drawing", ox: float, oy: float, scale: int):
         self.d, self.ox, self.oy, self.scale = dwg, ox, oy, scale
-        self.f = dwg.scale / scale
+        self.f = 1.0
 
     def p(self, x: float, y: float) -> tuple:
         return (self.ox + x * self.f, self.oy + y * self.f)
@@ -99,7 +110,10 @@ class View:
         else:
             base = (pa[0], pa[1] + offset * self.f)
             angle = 0
-        ov = dict(self.d.beam_dim if house == "beam" else self.d.house_dim if house else self.d.dimstyle)
+        ov = dict(self.d.beam_dim if house == "beam" else self.d.small_dim if house == "small" else
+                  self.d.col_dim(1.0) if house == "col" else self.d.col_dim(0.5) if house == "col_small" else
+                  self.d.stair_dim if house == "stair" else
+                  self.d.house_dim if house else self.d.dimstyle)
         ov["dimlfac"] = 1.0 / self.f
         dim = self.d.msp.add_linear_dim(base=base, p1=pa, p2=pb, angle=angle,
                                         dimstyle=HOUSE_DIMSTYLE if house else "EZDXF", override=ov,
@@ -147,6 +161,7 @@ class Drawing:
         self.info = dict(info or {})             # the title block: project title, location, drawn/checked/approved
         self.scale_text = scale_text or f"1:{scale} (SECTIONS 1:25 UNLESS NOTED) AT A1"
         self.notes = notes or []
+        self.sheet_titles: dict = {}                 # sheet number -> its own title (else the drawing's)
         self.doc = ezdxf.new("R2018", setup=True)
         self.doc.header["$INSUNITS"] = 4
         self.doc.header["$LWDISPLAY"] = 1
@@ -170,19 +185,54 @@ class Drawing:
         for name, (font, width) in HOUSE_TEXT.items():
             if name not in self.doc.styles:
                 self.doc.styles.add(name, font=font).dxf.width = width
-        s = scale
-        self.house_dim = {"dimtxt": HOUSE_SIZE["dim_text"] * s, "dimasz": 1.2 * s, "dimexo": 1.0 * s, "dimexe": 1.5 * s,
-                          "dimgap": 0.7 * s, "dimdle": 0.0, "dimblk": "OBLIQUE", "dimdec": 0, "dimtad": 1, "dimtih": 0,
-                          "dimtoh": 0, "dimtix": 1, "dimtxsty": "Century Gothic_2", "dimclrd": 256, "dimclre": 256, "dimclrt": 7}
-        self.beam_dim = {"dimtxt": 2.0 * s, "dimasz": 1.0 * s, "dimexo": 1.0 * s, "dimexe": 1.0 * s, "dimgap": 0.6 * s,
-                         "dimdle": 0.0, "dimblk": "OBLIQUE", "dimdec": 0, "dimtad": 1, "dimtih": 0, "dimtoh": 0, "dimtix": 1,
-                         "dimtxsty": "Rebar Label ARIALN", "dimclrd": 5, "dimclre": 5, "dimclrt": 5}
+        self.sheets: list = []
+        self._next_ox = 0.0
+        self._new_sheet()
         if HOUSE_DIMSTYLE not in self.doc.dimstyles:
             self.doc.dimstyles.new(HOUSE_DIMSTYLE, dxfattribs={k: v for k, v in self.house_dim.items() if k != "dimblk"})
-        self.dimstyle = {"dimtxt": 2.2 * s, "dimasz": 1.8 * s, "dimexo": 1.0 * s, "dimexe": 1.2 * s, "dimgap": 0.8 * s,
+
+    @property
+    def house_dim(self) -> dict:
+        s = self.scale
+        return {"dimtxt": HOUSE_SIZE["dim_text"] * s, "dimasz": 1.2 * s, "dimexo": 1.0 * s, "dimexe": 1.5 * s,
+                          "dimgap": 0.7 * s, "dimdle": 0.0, "dimblk": "OBLIQUE", "dimdec": 0, "dimtad": 1, "dimtih": 0,
+                          "dimtoh": 0, "dimtix": 1, "dimtxsty": "Century Gothic_2", "dimclrd": 256, "dimclre": 256, "dimclrt": 7}
+
+    @property
+    def beam_dim(self) -> dict:
+        s = self.scale
+        return {"dimtxt": 2.0 * s, "dimasz": 1.0 * s, "dimexo": 1.0 * s, "dimexe": 1.0 * s, "dimgap": 0.6 * s,
+                         "dimdle": 0.0, "dimblk": "OBLIQUE", "dimdec": 0, "dimtad": 1, "dimtih": 0, "dimtoh": 0, "dimtix": 1,
+                         "dimtxsty": "Rebar Label ARIALN", "dimclrd": 5, "dimclre": 5, "dimclrt": 5}
+
+    def col_dim(self, f: float = 1.0) -> dict:
+        """The office's column dimensions (its D50 style, and D25 at f = 0.5): architectural ticks, romans text."""
+        s = self.scale * f
+        return {"dimtxt": 1.75 * s, "dimasz": 1.0 * s, "dimexo": 1.0 * s, "dimexe": 1.5 * s, "dimgap": 0.6 * s * f,
+                "dimdle": 1.5 * s, "dimblk": "ARCHTICK", "dimdec": 0, "dimtad": 1, "dimtih": 0, "dimtoh": 0, "dimtix": 1,
+                "dimtxsty": "DIMENSION", "dimclrd": 250, "dimclre": 250, "dimclrt": 7}
+
+    @property
+    def stair_dim(self) -> dict:
+        """The office's stair dimensions (its "50a" style): architectural ticks, Arial text."""
+        s = self.scale
+        return {"dimtxt": 2.5 * s, "dimasz": 1.2 * s, "dimexo": 1.0 * s, "dimexe": 1.0 * s, "dimgap": 0.4 * s,
+                "dimdle": 1.0 * s, "dimblk": "ARCHTICK", "dimdec": 0, "dimtad": 1, "dimtih": 0, "dimtoh": 0, "dimtix": 1,
+                "dimtxsty": "Standard", "dimclrd": 256, "dimclre": 256, "dimclrt": 7}
+
+    @property
+    def small_dim(self) -> dict:
+        """Dimensions on small full-size details on a large-scale sheet (column sections)."""
+        s = self.scale
+        return {"dimtxt": 0.9 * s, "dimasz": 0.5 * s, "dimexo": 0.4 * s, "dimexe": 0.5 * s, "dimgap": 0.3 * s,
+                "dimdle": 0.0, "dimblk": "OBLIQUE", "dimdec": 0, "dimtad": 1, "dimtih": 0, "dimtoh": 0, "dimtix": 1,
+                "dimtxsty": "romans", "dimclrd": 3, "dimclre": 3, "dimclrt": 3}
+
+    @property
+    def dimstyle(self) -> dict:
+        s = self.scale
+        return {"dimtxt": 2.2 * s, "dimasz": 1.8 * s, "dimexo": 1.0 * s, "dimexe": 1.2 * s, "dimgap": 0.8 * s,
                          "dimtsz": 1.2 * s, "dimdec": 0, "dimtad": 1, "dimtxsty": "ORACLE", "dimclrd": 6, "dimclre": 6}
-        self.sheets: list = []
-        self._new_sheet()
 
     # --- text ---------------------------------------------------------------------------------------------------
 
@@ -193,142 +243,260 @@ class Drawing:
             attribs["color"] = colour
         t = self.msp.add_text(str(s), height=h_paper * self.scale, dxfattribs=attribs)
         t.set_placement(at, align=align)
+        return t
 
     # --- sheets and layout -----------------------------------------------------------------------------------------
 
-    def _new_sheet(self) -> None:
+    def _sheet_size(self) -> tuple:
+        """The part of the model one sheet shows, mm: its viewport at this scale."""
+        return ((VP_BOX[2] - VP_BOX[0]) * PAPER * self.scale, (VP_BOX[3] - VP_BOX[1]) * PAPER * self.scale)
+
+    def _new_sheet(self, scale: Optional[int] = None) -> None:
+        """A new sheet at `scale` (the plot scale its text is sized for), to the right of the last."""
+        if scale:
+            self.scale = scale
         s = self.scale
-        n = len(self.sheets)
-        ox = n * (A1[0] + 40) * s
-        self.sheets.append({"ox": ox, "oy": 0.0})
-        W, H = A1[0] * s, A1[1] * s
-        m = MARGIN * s
-        self.msp.add_lwpolyline([(ox, 0), (ox + W, 0), (ox + W, H), (ox, H)], close=True, dxfattribs={"layer": "S-DETL-TTLB-THIN"})
-        self.msp.add_lwpolyline([(ox + m, m), (ox + W - m, m), (ox + W - m, H - m), (ox + m, H - m)], close=True,
-                                dxfattribs={"layer": "S-DETL-TTLB"})
-        # the area views may use: all but the right-hand column (notes above the title block)
-        self._area = (ox + m + 8 * s, m + 8 * s, ox + W - m - NOTES_W * s - 8 * s, H - m - 8 * s)
+        ox = self._next_ox
+        W, _H = self._sheet_size()
+        self._next_ox = ox + W + 40 * s
+        self.sheets.append({"ox": ox, "oy": 0.0, "scale": s, "views": 0})
+        self._layout()
+
+    def _layout(self) -> None:
+        s, ox = self.scale, self.sheets[-1]["ox"]
+        W, H = self._sheet_size()
+        m = 4 * s
+        self._area = (ox + m, m, ox + W - m, H - m)
         self._cursor = [self._area[0], self._area[3]]
         self._row_h = 0.0
+        self._shelves = []                  # the rows on this sheet: [top, height, x reached, open]
+
+    def use_scale(self, scale: int) -> None:
+        """Views after this are for a sheet at `scale`: the current sheet takes it if nothing is on it yet,
+        otherwise a new sheet starts."""
+        if scale == self.scale:
+            return
+        sh = self.sheets[-1]
+        if sh["views"] == 0:
+            self.scale = sh["scale"] = scale
+            self._next_ox = sh["ox"] + self._sheet_size()[0] + 40 * scale
+            self._layout()
+        else:
+            self._new_sheet(scale)
+
+    GAP = 7.0                               # between views, printed mm (A1): room for a title under a view, no more
+    ROW_EXTRA = 2.0                         # under a row (views hold their own titles)
 
     def place(self, w_local: float, h_local: float, scale: int, gap: float = 22.0) -> View:
-        """Room for a view of the given real size at the given scale; returns the View with its origin at the
-        view's bottom-left. Views flow left to right, then down; a new sheet when this one is full."""
-        f = self.scale / scale
-        w, h = w_local * f, h_local * f
-        g = gap * self.scale
+        """Room for a view of the given real size (mm), to be plotted at `scale`: the view is drawn at true size on
+        a sheet of that scale (a new sheet if the scale changes). Views go left to right in rows; a view goes into
+        the first row on the sheet with room for it, the last row grows to take it, or a new row starts under it;
+        only when the sheet has no room does a new sheet start. Views keep just enough space between them to read."""
+        self.use_scale(scale)
+        s = self.scale
+        w, h = w_local, h_local
+        g = min(gap, self.GAP) * s
+        extra = self.ROW_EXTRA * s
         x0, y0, x1, y1 = self._area
-        if self._cursor[0] + w > x1 and self._cursor[0] > x0:
-            self._cursor = [x0, self._cursor[1] - self._row_h - g]
-            self._row_h = 0.0
-        if self._cursor[1] - h - g * 0.5 < y0 and self._cursor[1] < y1:
+
+        def put(shelf):
+            ox, top = shelf[2], shelf[0]
+            shelf[2] = ox + w + g
+            shelf[1] = max(shelf[1], h + extra)
+            self.sheets[-1]["views"] += 1
+            self._cursor = [shelf[2], top]
+            self._row_h = shelf[1]
+            return View(self, ox, top - h, scale)
+        shelves = self._shelves
+        for n, shelf in enumerate(shelves):
+            if not shelf[3] or shelf[2] + w > x1 + 1:
+                continue
+            last = n == len(shelves) - 1
+            if h + extra <= shelf[1] + 1 or (last and shelf[0] - h >= y0):
+                return put(shelf)
+        top = (shelves[-1][0] - shelves[-1][1] - g) if shelves else y1
+        if top - h < y0 and shelves:
             self._new_sheet()
-            x0, y0, x1, y1 = self._area
-        ox, top = self._cursor
-        oy = top - h
-        self._cursor[0] = ox + w + g
-        self._row_h = max(self._row_h, h + 12 * self.scale)
-        return View(self, ox, oy, scale)
+            return self.place(w_local, h_local, scale, gap)
+        shelf = [top, 0.0, x0, True]
+        shelves.append(shelf)
+        return put(shelf)
+
+    def _room(self, w: float, h: float) -> bool:
+        """Whether a view of this size fits on the current sheet without starting a new one."""
+        x0, y0, x1, _y1 = self._area
+        g, extra = self.GAP * self.scale, self.ROW_EXTRA * self.scale
+        for n, shelf in enumerate(self._shelves):
+            if shelf[3] and shelf[2] + w <= x1 + 1 and (h + extra <= shelf[1] + 1 or
+                                                     (n == len(self._shelves) - 1 and shelf[0] - h >= y0)):
+                return True
+        top = (self._shelves[-1][0] - self._shelves[-1][1] - g) if self._shelves else self._area[3]
+        return top - h >= y0
 
     def fit_scale(self, w_local: float, h_local: float, scales=(50, 100, 125, 150, 200, 250, 500)) -> int:
         """The largest standard scale at which a view of this real size fits on an empty sheet."""
-        x0, y0, x1, y1 = self._area
+        uw = (VP_BOX[2] - VP_BOX[0]) * PAPER - 16
+        uh = (VP_BOX[3] - VP_BOX[1]) * PAPER - 16 - 30
         for sc in scales:
-            f = self.scale / sc
-            if w_local * f <= (x1 - x0) and h_local * f <= (y1 - y0) - 30 * self.scale:
+            if w_local / sc <= uw and h_local / sc <= uh:
                 return sc
         return scales[-1]
 
     def break_row(self) -> None:
-        x0, _, _, _ = self._area
-        self._cursor = [x0, self._cursor[1] - self._row_h - 22 * self.scale]
-        self._row_h = 0.0
+        """What follows starts a new row: the rows so far take no more views (a new group, e.g. the next floor)."""
+        for shelf in self._shelves:
+            shelf[3] = False
 
     # --- finishing -------------------------------------------------------------------------------------------------
 
     def finish(self, path) -> None:
-        total = len(self.sheets)
-        for k, sh in enumerate(self.sheets, start=1):
-            self._title_block(sh["ox"], k, total)
-            self._notes(sh["ox"])
+        """The drawing's own notes as a last view, then every sheet as a paper-space layout on the office's A3
+        template with a viewport onto its part of the model, and save."""
+        if self.notes:
+            self._notes_view()
+        sheets = [sh for sh in self.sheets if sh["views"] or sh is self.sheets[0]]
+        total = len(sheets)
+        if TB_APP not in self.doc.appids:
+            self.doc.appids.new(TB_APP)
+        from ezdxf.addons import Importer
+        tdoc = _template()
+        imp = Importer(tdoc, self.doc)
+        layouts = []
+        for k, sh in enumerate(sheets, start=1):
+            self.scale = s = sh["scale"]
+            ox = sh["ox"]
+            W, H = self._sheet_size()
+            # the sheet's edge in the model, on a layer that does not plot, so the model shows where each sheet is
+            self.msp.add_lwpolyline([(ox, 0), (ox + W, 0), (ox + W, H), (ox, H)], close=True, dxfattribs={"layer": "Defpoints"})
+            name = self.number if total == 1 else f"{self.number} ({k})"
+            lay = self.doc.layouts.new(name)
+            lay.page_setup(size=A3, margins=(0, 0, 0, 0), units="mm", offset=(0, 0), rotation=0, scale=1,
+                           name="ISO_full_bleed_A3_(420.00_x_297.00_MM)", device="DWG To PDF.pc3")
+            imp.import_entities(list(tdoc.modelspace()), lay)
+            vx0, vy0, vx1, vy1 = VP_BOX
+            vp = lay.add_viewport(center=((vx0 + vx1) / 2, (vy0 + vy1) / 2), size=(vx1 - vx0, vy1 - vy0),
+                                  view_center_point=(ox + W / 2, H / 2), view_height=(vy1 - vy0) * PAPER * s)
+            vp.dxf.layer = "Defpoints"
+            layouts.append((lay, k, s))
+        imp.finalize()
+        if "Layout1" in self.doc.layouts and not len(self.doc.layouts.get("Layout1")):
+            self.doc.layouts.delete("Layout1")          # ezdxf's empty default; the sheets are the layouts now
+        for lay, k, s in layouts:
+            self._fill_sheet(lay, k, total, s, Path(path).name)
+        self.sheets = sheets
         self.doc.saveas(path)
 
-    def _title_block(self, ox: float, k: int, total: int) -> None:
-        """The title block, bottom right. Logos and the project code are left as empty boxes for the engineer."""
-        s = self.scale
-        W = A1[0] * s
-        m = MARGIN * s
-        x1, y0 = ox + W - m, m
-        x0, y1 = x1 - TITLE_W * s, y0 + TITLE_H * s
-        info = self.info
-        thin = {"layer": "S-DETL-TTLB-THIN"}
-        self.msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "S-DETL-TTLB"})
-        # rows from the bottom: drawing number | scale + project code | drawn / checked / approved | drawing |
-        # project + location | logos
-        heights = [14, 12, 16, 14, 24, 24]
-        ys = [y0]
-        for h in heights:
-            ys.append(ys[-1] + h * s)
-        for y in ys[1:-1]:
-            self.msp.add_line((x0, y), (x1, y), dxfattribs=thin)
-        c = lambda t, x, y, h, al=TextEntityAlignment.MIDDLE_LEFT: self.text(t, (x, y), h, al, "S-DETL-TEXT")  # noqa: E731
-        lab = lambda t, x, y: c(t, x + 2 * s, y - 2.6 * s, 1.6)                                               # noqa: E731
-        half = x0 + TITLE_W / 2 * s
-        third = TITLE_W / 3 * s
-        # logos (empty)
-        self.msp.add_line((half, ys[5]), (half, ys[6]), dxfattribs=thin)
-        lab("COMPANY LOGO", x0, ys[6])
-        lab("CLIENT LOGO", half, ys[6])
-        # project and location
-        lab("PROJECT", x0, ys[5])
-        title = (info.get("title") or self.project).upper()
-        lines = _wrap(title, 44)[:2]
-        for n, line in enumerate(lines):
-            c(line, x0 + 3 * s, ys[5] - (8 + 5 * n) * s, 3.2)
-        lab("LOCATION", x0, ys[4] + 7 * s)
-        c((info.get("location") or "").upper()[:60], x0 + 18 * s, ys[4] + 4.4 * s, 2.4)
-        # drawing
-        lab("DRAWING TITLE", x0, ys[4])
-        c(self.title.upper()[:48], x0 + 3 * s, ys[3] + 5 * s, 4.0)
-        # drawn / checked / approved
-        for n, (role, who, when) in enumerate((("DRAWN BY", "drawn_by", "drawn_date"), ("CHECKED BY", "checked_by", "checked_date"),
-                                               ("APPROVED BY", "approved_by", "approved_date"))):
-            xa = x0 + n * third
-            if n:
-                self.msp.add_line((xa, ys[2]), (xa, ys[3]), dxfattribs=thin)
-            lab(role, xa, ys[3])
-            c((info.get(who) or "").upper()[:22], xa + 2 * s, ys[3] - 8 * s, 2.4)
-            c(("DATE  " + (info.get(when) or "")).upper()[:24], xa + 2 * s, ys[2] + 2.6 * s, 1.8)
-        # scale | project code (empty)
-        self.msp.add_line((half, ys[1]), (half, ys[2]), dxfattribs=thin)
-        lab("SCALE", x0, ys[2])
-        c(self.scale_text, x0 + 3 * s, ys[1] + 4 * s, 2.0)
-        lab("PROJECT CODE", half, ys[2])
-        # drawing number and sheet
-        self.msp.add_line((half, y0), (half, ys[1]), dxfattribs=thin)
-        lab("DRAWING NO.", x0, ys[1])
-        c(self.number, x0 + 3 * s, y0 + 5 * s, 3.5)
-        lab("SHEET", half, ys[1])
-        c(f"{k} OF {total}", half + 3 * s, y0 + 5 * s, 3.5)
+    def _fill_sheet(self, lay, k: int, total: int, s: int, file_name: str) -> None:
+        """The title block's fields on one sheet: the drawing's own (title, scale, sheet, drawing code, file) and the
+        engineer's (Details step), each tagged so the engineer's can be rewritten in the finished DXF."""
+        for e in lay.query("MTEXT"):
+            key = {"DRAWING LIST": "drawing_title", "1:100": "scale", "1 of 1": "sheet"}.get(e.plain_text().strip())
+            if key:
+                e.set_xdata(TB_APP, [(1000, key)])
+            if key == "drawing_title":
+                e.text = "\\pxqc;" + self.sheet_titles.get(k, self.title).upper()
+            elif key == "scale":
+                e.text = f"1:{PAPER * s}"
+            elif key == "sheet":
+                e.text = f"{k} of {total}"
 
-    def _notes(self, ox: float) -> None:
+        def put(key, x, y, h, value=None, align=TextEntityAlignment.BOTTOM_LEFT, width=0.85):
+            text = value if value is not None else title_block_text(key, self.info, self.project)
+            t = lay.add_text(text, height=h, dxfattribs={"layer": "TITLE1", "style": "Romans", "width": width})
+            t.set_placement(_paper(x, y), align=align)
+            t.set_xdata(TB_APP, [(1000, key)])
+        for key, x, y in (("drawn_by", 2651.4, 2596.06), ("checked_by", 2652.8, 2588.60), ("approved_by", 2653.6, 2581.41)):
+            put(key, x, y, 1.15)
+        for key, y in (("drawn_date", 2592.18), ("checked_date", 2585.21), ("approved_date", 2577.52)):
+            put(key, 2649.6, y, 1.15)
+        put("title:0", 2645.3, 2571.3, 1.4)
+        put("title:1", 2645.3, 2568.9, 1.4)
+        put("location", 2710.6, 2571.9, 0.95)
+        put("project_code", 2674.7, 2562.1, 1.19, align=TextEntityAlignment.BOTTOM_CENTER)
+        put("drawing_code", 2700.5, 2562.1, 1.19, value=self.number, align=TextEntityAlignment.BOTTOM_CENTER)
+        put("cad_ref", 2315.0, 2562.31, 1.0, value=file_name[:52])
+        put("original_size", 2375.6, 2562.31, 1.1, value="A3")
+
+    def _notes_view(self) -> None:
+        """The drawing's own notes (the office's general notes are on its sheet template and General Note sheet)."""
         s = self.scale
-        W, H = A1[0] * s, A1[1] * s
-        m = MARGIN * s
-        x0 = ox + W - m - NOTES_W * s
-        y_top = H - m
-        y_bot = m + TITLE_H * s
-        self.msp.add_line((x0, y_bot), (x0, y_top), dxfattribs={"layer": "S-DETL-TTLB"})
-        self.text("NOTES", (x0 + 4 * s, y_top - 7 * s), 3.5, TextEntityAlignment.MIDDLE_LEFT, "S-DETL-TEXT")
-        y = y_top - 14 * s
+        lines = []
         for n, note in enumerate(self.notes, start=1):
-            for k, line in enumerate(_wrap(note, 62)):
-                self.text(f"{n}." if k == 0 else "", (x0 + 4 * s, y), 2.2, TextEntityAlignment.MIDDLE_LEFT)
-                self.text(line, (x0 + 10 * s, y), 2.2, TextEntityAlignment.MIDDLE_LEFT)
-                y -= 4.2 * s
-            y -= 1.8 * s
-            if y < y_bot + 8 * s:
-                break
+            for k, line in enumerate(_wrap(note, 70)):
+                lines.append((f"{n}." if k == 0 else "", line))
+        h = 2.0
+        W = 150 * s
+        H = (len(lines) + 3) * h * 1.7 * s
+        # only where they fit on the last sheet: they never take a sheet of their own
+        if not self._room(W, H):
+            return
+        v = self.place(W, H, self.scale)
+        v.text("NOTES:", 0, H - 2 * h * s, 3.0, TextEntityAlignment.BOTTOM_LEFT, "S-DETL-TEXT", style="Romans")
+        y = H - 4.4 * h * s
+        for num, line in lines:
+            if num:
+                v.text(num, 0, y, h, TextEntityAlignment.BOTTOM_LEFT, "S-DETL-TEXT", style="Romans")
+            v.text(line, 6 * s, y, h, TextEntityAlignment.BOTTOM_LEFT, "S-DETL-TEXT", style="Romans")
+            y -= h * 1.7 * s
+
+
+_TEMPLATE_DOC = None
+
+
+def _template():
+    """The office's A3 sheet, read once."""
+    global _TEMPLATE_DOC
+    if _TEMPLATE_DOC is None:
+        _TEMPLATE_DOC = ezdxf.readfile(TEMPLATE)
+    return _TEMPLATE_DOC
+
+
+def _paper(x: float, y: float) -> tuple:
+    """A point of the office's template drawing (where it was drawn) on the A3 sheet."""
+    return (x - 2306.19, y - 2561.35 + (A3[1] - 292.86) / 2)
+
+
+def _tb_key(e):
+    if not e.has_xdata(TB_APP):
+        return None
+    return next((v for code, v in e.get_xdata(TB_APP) if code == 1000), None)
+
+
+TB_APP = "ORACLE_TB"          # the xdata tag on the title block's editable texts
+
+
+def title_block_text(key: str, info: dict, project: str) -> str:
+    """What the title block shows for one of the engineer's fields ("title:0", "location", "drawn_by", "drawn_date" ...)."""
+    info = info or {}
+    if key.startswith("title:"):
+        lines = _wrap((info.get("title") or project).upper(), 62)[:2]
+        n = int(key.split(":")[1])
+        return lines[n] if n < len(lines) else ""
+    if key == "location":
+        return (info.get("location") or "").upper()[:18]
+    if key.endswith("_date"):
+        return (info.get(key) or "")[:12]
+    if key == "project_code":
+        return (info.get(key) or "").upper()[:22]
+    if key in ("drawn_by", "checked_by", "approved_by"):
+        return (info.get(key) or "").upper()[:14]
+    return None
+
+
+def apply_title_block(path, info: dict, project: str) -> int:
+    """Rewrites the engineer's fields in a finished drawing's title blocks, every sheet. Returns how many texts."""
+    import ezdxf
+    doc = ezdxf.readfile(path)
+    n = 0
+    for lay in doc.layouts:
+        for t in lay.query("TEXT"):
+            key = _tb_key(t)
+            text = title_block_text(key, info, project) if key else None
+            if text is not None:
+                t.dxf.text = text
+                n += 1
+    doc.saveas(path)
+    return n
 
 
 def _wrap(text: str, width: int) -> list:
@@ -345,15 +513,7 @@ def _wrap(text: str, width: int) -> list:
 
 
 def general_notes(basis, extra: Optional[list] = None) -> list:
-    """The notes every detail sheet carries."""
-    return [
-        "All dimensions are in millimetres and levels in metres, unless noted. Do not scale from this drawing.",
-        f"Concrete grade C{int(basis.fcu)} (fcu = {basis.fcu:g} N/mm²), maximum aggregate 20 mm.",
-        f"Reinforcement: Y = high-yield deformed bars, fy = {basis.fy:g} N/mm² (BS 4449); R = mild steel, fyv = {basis.fyv:g} N/mm².",
-        f"Nominal cover to the outermost bars (links): slabs {basis.cover_slab:g}, beams {basis.cover_beam:g}, columns "
-        f"{basis.cover_column:g}, foundations {basis.cover_foundation:g} mm.",
-        "Bar labels follow the Standard Method of Detailing: number, type and size, bar mark, spacing, layer "
-        "(e.g. 12Y16-03-150 B1). T1/T2 and B1/B2 are the outer and inner top and bottom layers.",
-        "Bar shapes and cutting lengths to BS 8666:2005; see the bar bending schedule.",
-        "Laps and anchorages to BS 8110-1 Table 3.27 unless dimensioned; laps to be staggered where possible.",
-    ] + (extra or [])
+    """A drawing's own notes. The office's general notes (materials, covers, laps, bar notation) are on its sheet
+    template's notes strip and on the General Note sheet (S-002), so only what is particular to the drawing is
+    added here."""
+    return list(extra or [])
