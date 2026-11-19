@@ -605,13 +605,16 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                     results["elements"]["stairs"] = design_mod.stair_elements(p, results, basis_of(p))
                     design_mod.results_path(p).write_text(json.dumps(results, indent=1), encoding="utf-8")
                 return {"decisions": p.decisions, "results": results, **changed()}
-        if key == "foundation":
-            # the foundation system: kept with the project, and the foundation designed again at once (no STAAD run)
+        if key in ("foundation", "foundation_boundary", "no_wall"):
+            # the foundation system, the site boundary's grid lines, the first-floor beams with no wall under them:
+            # kept with the project, and the foundation designed again at once (no STAAD run)
             from .detailing.foundation_design import SYSTEMS
-            if choice not in SYSTEMS:
+            if key == "foundation" and choice not in SYSTEMS:
                 raise HTTPException(400, f"Unknown foundation system {choice!r}.")
+            if key != "foundation" and not (isinstance(choice, list) and all(isinstance(c, str) for c in choice)):
+                raise HTTPException(400, f"{key} takes a list of names.")
             with state.lock:
-                p.decisions["foundation_system"] = choice
+                p.decisions["foundation_system" if key == "foundation" else key] = choice
                 results = design_mod.load_results(p)
                 if results is not None and results.get("elements") is not None:
                     results["elements"]["foundation"], results["elements"]["footings"] =                         design_mod.foundation_elements(p, results, basis_of(p))
@@ -636,6 +639,14 @@ def create_app(state: Optional[State] = None) -> FastAPI:
             elif choice not in ("ga", "reset"):
                 raise HTTPException(400, f"Unknown choice {choice!r}.")
             return {"decisions": dec, **changed()}
+
+    @app.get("/api/model3d")
+    def model_3d():
+        """The structure as solids for the 3D view: the frame, walls, stairs and foundations (oracle.studio.model3d)."""
+        from . import model3d
+        p = state.require()
+        with state.lock:
+            return model3d.build(p, basis_of(p), design_mod.load_results(p))
 
     @app.post("/api/design/apply")
     def design_apply():

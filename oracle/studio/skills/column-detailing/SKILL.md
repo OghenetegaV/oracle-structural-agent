@@ -56,7 +56,7 @@ The drawing follows the office's sample `sample_details_dwg/column-reinforcement
 - **At the top of a stack** the bars stop at the top of the floor (roof) level less cover and are turned into the beam, with a 12φ leg (shape 11).
 - **Where a storey has fewer or smaller bars than the storey below**, the bars of the storey below still lap into it for the full lap length.
 - **Main bars** are Y16, Y20 or Y25 only.
-- **Links** are closed links (shape 51), R10, at the design spacing: no more than 12φ of the smallest main bar or the column's width (cl 3.12.7), and never closer than 175 mm. They continue through the beam–column joint at the same spacing, and the first link sits 50 mm above the kicker. Where a bar is more than 150 mm from a restrained bar, a single-leg tie with 135° hooks restrains the middle bars (cl 3.12.7.2). The tie is scheduled as its own mark and shown in the section and as its own zone on the elevation.
+- **Links** are closed links (shape 51), R10 (mild steel, fyv 250), at the design spacing: no more than 12φ of the smallest main bar or the column's width (cl 3.12.7), and never closer than 175 mm. They continue through the beam–column joint at the same spacing, and the first link sits 50 mm above the kicker. Where a bar is more than 150 mm from a restrained bar, a single-leg tie with 135° hooks restrains the middle bars (cl 3.12.7.2). The tie is scheduled as its own mark and shown in the section and as its own zone on the elevation.
 
 ## Labels
 

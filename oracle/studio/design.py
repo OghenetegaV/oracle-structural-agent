@@ -89,19 +89,21 @@ def design_elements(project, basis: DesignBasis, out: dict) -> dict:
 
 def foundation_elements(project, results: dict, basis) -> tuple:
     """The foundation for the Design step: (the system and why, a row for every footing of every kind)."""
-    from .detailing.foundation_design import SYSTEMS, design_foundations
+    from .detailing.foundation_design import SYSTEMS, design_foundations, wall_beams
     fd = design_foundations(project, results, basis)
     rows = []
     if fd.system == "pads":
         for pd in fd.pads:
             if pd.kind == "pad":
-                rows.append({"ref": pd.ref, "kind": "pad", "type": pd.type, "size": f"{pd.B} × {pd.B}", "B": pd.B, "h": pd.h,
-                             "bars": f"{pd.n}Y{pd.dia}-{pd.spacing}" if pd.n else "", "under": pd.ref,
+                kind = {"square": "pad", "rectangular": "rectangular pad", "eccentric": "eccentric pad",
+                        "strap": "strap footing"}.get(pd.shape, "pad")
+                rows.append({"ref": pd.ref, "kind": kind, "type": pd.type, "size": f"{pd.B} × {pd.Ly or pd.B}", "B": pd.B,
+                             "h": pd.h, "bars": (f"Y{pd.dia}-{pd.spacing} each way" if pd.n else ""), "under": pd.ref,
                              "gk": round(pd.gk), "qk": round(pd.qk), "nu": round(pd.nu), "p_serv": round(pd.p_serv, 1),
                              "ok": pd.ok, "calc": list(pd.calc), "problems": list(pd.problems)})
         for cf in fd.combined:
             rows.append({"ref": cf.name, "kind": "combined", "type": cf.name, "size": f"{cf.Lx:.0f} × {cf.Ly:.0f} ({cf.shape})",
-                         "h": cf.h, "bars": f"B Y{cf.bottom[0]}-{cf.bottom[1]} / Y{cf.trans[0]}-{cf.trans[1]}"
+                         "B": round(min(cf.Lx, cf.Ly)), "h": cf.h, "bars": f"B Y{cf.bottom[0]}-{cf.bottom[1]} / Y{cf.trans[0]}-{cf.trans[1]}"
                          + (f", T Y{cf.top[0]}-{cf.top[1]}" if cf.top else ""),
                          "under": ", ".join(p.ref for p in cf.pads), "p_serv": cf.p_serv, "ok": cf.ok,
                          "calc": list(cf.calc), "problems": list(cf.problems)})
@@ -111,21 +113,33 @@ def foundation_elements(project, results: dict, basis) -> tuple:
         for t, group in seen.items():
             st = group[0]
             rows.append({"ref": t, "kind": "strip", "type": t, "size": f"{st.B} wide, {sum(x.length for x in group) / 1000:.1f} m",
-                         "h": st.h, "bars": f"Y{st.trans[0]}-{st.trans[1]}, {st.long[0]}Y{st.long[1]} along",
-                         "under": f"{len(group)} wall run{'s' if len(group) != 1 else ''}", "p_serv": st.p_serv, "ok": True,
-                         "calc": list(st.calc), "problems": []})
+                         "B": st.B, "h": st.h, "bars": (f"Y{st.trans[0]}-{st.trans[1]}, {st.long[0]}Y{st.long[1]} along"
+                                                        if st.trans else "plain concrete"),
+                         "under": f"{len(group)} wall run{'s' if len(group) != 1 else ''}", "p_serv": st.p_serv,
+                         "ok": all(x.ok for x in group), "calc": list(st.calc), "problems": [q for x in group for q in x.problems]})
     elif fd.system == "raft":
         r = fd.raft
-        rows.append({"ref": "RAFT", "kind": "raft", "type": "RAFT", "size": f"{r.x1 - r.x0:.0f} × {r.y1 - r.y0:.0f}", "h": r.h,
-                     "bars": f"B Y{r.bottom[0]}-{r.bottom[1]}, T Y{r.top[0]}-{r.top[1]} each way", "under": "the whole building",
+        rows.append({"ref": "RAFT", "kind": "raft", "type": "RAFT", "size": f"{r.x1 - r.x0:.0f} × {r.y1 - r.y0:.0f}"
+                     + (f", {r.drop_h} thick {r.drop} square under the columns" if r.drop else ""), "B": round(r.x1 - r.x0),
+                     "h": r.h, "bars": f"B Y{r.bottom[0]}-{r.bottom[1]}, T Y{r.top[0]}-{r.top[1]} each way", "under": "the whole building",
                      "p_serv": r.p_serv, "ok": r.ok, "calc": list(r.calc), "problems": list(r.problems)})
     else:
         for c in fd.caps:
             p = c.pads[0]
             rows.append({"ref": p.ref, "kind": "pile cap", "type": c.type, "size": f"{c.x1 - c.x0:.0f} × {c.y1 - c.y0:.0f}",
-                         "h": c.h, "bars": f"{c.n} pile{'s' if c.n > 1 else ''}; Y{c.bars[0]}-{c.bars[1]}", "under": p.ref,
+                         "B": round(c.x1 - c.x0), "h": c.h, "bars": f"{c.n} pile{'s' if c.n > 1 else ''}; Y{c.bars[0]}-{c.bars[1]}", "under": p.ref,
                          "p_serv": round(p.gk + p.qk), "ok": c.ok, "calc": list(c.calc), "problems": list(c.problems)})
-    summary = {"system": fd.system, "chosen_by": fd.chosen_by, "choice": (getattr(project, "decisions", None) or {}).get("foundation_system", "auto"),
+    for gb in fd.beams:
+        rows.append({"ref": gb.name, "kind": "strap beam" if gb.kind == "strap" else "ground beam", "type": gb.type,
+                     "size": f"{gb.width} × {gb.h}, {gb.length / 1000:.1f} m", "B": gb.width, "h": gb.h,
+                     "bars": f"T {gb.top[0]}Y{gb.top[1]}, B {gb.bottom[0]}Y{gb.bottom[1]}, Y{gb.links[0]}-{gb.links[1]} links",
+                     "under": "", "p_serv": 0, "ok": gb.ok, "calc": list(gb.calc), "problems": list(gb.problems)})
+    dec = getattr(project, "decisions", None) or {}
+    g = project.grid
+    summary = {"boundary": list(dec.get("foundation_boundary") or []),
+               "grid": [a.label for a in g.v] + [a.label for a in g.h] if g is not None else [],
+               "walls": wall_beams(project),
+               "system": fd.system, "chosen_by": fd.chosen_by, "choice": (getattr(project, "decisions", None) or {}).get("foundation_system", "auto"),
                "systems": [{"key": k, "label": v} for k, v in SYSTEMS.items()], "calc": list(fd.calc),
                "notes": list(dict.fromkeys(fd.notes)), "footprint": round(fd.footprint, 1), "covered": round(fd.covered, 1)}
     return summary, rows

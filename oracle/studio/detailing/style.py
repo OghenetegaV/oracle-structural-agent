@@ -75,6 +75,18 @@ LAYERS = {
     "Column Line": (7, -3, "CONTINUOUS"),               # columns that stop at the level, outlined
     "Slab Label": (5, -3, "CONTINUOUS"),                # panel types, span arrows, thickness (blue)
     "A-ROOF-PATT": (8, -3, "CONTINUOUS"),               # the cross over a bay without a slab
+    # foundations (from the office's pad-with-strip foundation sample)
+    "Pad Base": (7, -3, "CONTINUOUS"),                  # pads on the layout (drawn magenta)
+    "Foundation Name": (7, -3, "CONTINUOUS"),           # base types "BT1" on the layout
+    "Concrete": (7, 15, "CONTINUOUS"),                  # footing outlines in the details, and their bar labels
+    "BAR": (1, 30, "CONTINUOUS"),                       # bars in the footing sections (red)
+    "Top Rebar Line": (7, -3, "CONTINUOUS"),            # bars on the footing plans (drawn red)
+    "Column Line(D)": (1, -3, "CONTINUOUS"),            # the column on a footing plan (red)
+    "BLOCK WALL": (250, 15, "CONTINUOUS"),              # walls on the strips (drawn yellow)
+    "blockwall 225": (7, 120, "CONTINUOUS"),
+    "FOOTING OUTLINE": (7, 15, "HIDDEN2"),              # strips and ground beams on the layout (drawn green)
+    "LEADERS": (252, -3, "CONTINUOUS"),
+    "WALL": (7, 35, "CONTINUOUS"),
     "Quantity Table Line": (161, -3, "CONTINUOUS"),
     "Quantity Table Title": (1, -3, "CONTINUOUS"),
     "Quantity Table Text": (250, -3, "CONTINUOUS"),
@@ -101,6 +113,8 @@ TEXT_STYLES = {
     "Beam Label": ("ARIALN.TTF", 1.0),              # beam titles "F.F BEAM 01 (225x450)"
     "romans": ("romans.shx", 1.0),                  # column levels and dimensions
     "DIMENSION": ("romans.shx", 0.6),
+    "NOTE": ("romant.shx", 1.0),                    # foundation bar labels "6Y10-01-200B" and notes
+    "Column Label": ("ARIALN.TTF", 1.0),            # base types "BT1"
     "Romans": ("arial.ttf", 0.85),                  # small levels on the stair sections               # column levels and dimensions (the office's D50 / D25)
 }
 

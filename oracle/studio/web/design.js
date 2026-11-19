@@ -161,6 +161,10 @@ function drawDesignMain(progress) {
   $$(".d-tabs [data-tab]", el).forEach((b) => b.onclick = () => { D.tab = b.dataset.tab; D.sel = null; drawDesignMain(); drawCalc(); });
   $$(".d-table tbody tr", el).forEach((tr) => tr.onclick = () => { D.sel = tr.dataset.id; drawDesignMain(); drawCalc(); });
   if ($("#fndSystem")) $("#fndSystem").onchange = () => chooseFoundation($("#fndSystem").value);
+  $$(".fndBoundary", el).forEach((b) => b.onchange = () => decideFoundation("foundation_boundary",
+    $$(".fndBoundary", el).filter((x) => x.checked).map((x) => x.value), "Site boundary"));
+  $$(".fndWall", el).forEach((b) => b.onchange = () => decideFoundation("no_wall",
+    $$(".fndWall", el).filter((x) => !x.checked).map((x) => x.value), "Walls"));
   drawCalc();
 }
 
@@ -192,7 +196,7 @@ function elementTable(r, tab) {
     head = "<th>Footing</th><th>Kind</th><th>Under</th><th>Size (mm)</th><th>Depth</th><th>Bars</th><th>Pressure</th><th>Status</th>";
     body = items.map((x) => row(x, `<td><b>${esc(x.ref)}</b>${x.type && x.type !== x.ref ? ` <span class="muted small">${esc(x.type)}</span>` : ""}</td>
       <td class="small">${esc(x.kind || "pad")}</td><td class="small muted">${esc(x.under || x.ref)}</td><td>${esc(x.size || `${x.B} × ${x.B}`)}</td>
-      <td>${x.h}</td><td class="small">${esc(x.bars)}</td><td>${x.kind === "pile cap" ? `${x.p_serv} kN` : `${x.p_serv} kN/m²`}</td><td>${okChip(x.ok)}</td>`)).join("");
+      <td>${x.h}</td><td class="small">${esc(x.bars)}</td><td>${/beam/.test(x.kind) ? "—" : x.kind === "pile cap" ? `${x.p_serv} kN` : `${x.p_serv} kN/m²`}</td><td>${okChip(x.ok)}</td>`)).join("");
   } else {
     head = "<th>Type</th><th>Stair</th><th>Scheme</th><th>No.</th><th>At</th><th>Risers</th><th>Going</th><th>Pitch</th><th>Waist</th><th>Span L</th><th>M (kNm/m)</th><th>Main</th><th>Top</th><th>Distribution</th><th>Status</th>";
     body = items.map((x) => row(x, `<td><b>${esc(x.type)}</b></td><td class="small">${esc(x.kind || "dog-leg")}</td>
@@ -215,7 +219,42 @@ function foundationCard(r) {
   return `<div class="card" style="margin-bottom:10px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
       <b>${esc(FOUNDATION_NAMES[F.system] || F.system)}</b><span class="muted small">${F.chosen_by === "engineer" ? "your choice" : "chosen by Studio"}</span>
       <select id="fndSystem" style="margin-left:auto">${opts}</select></div>
-    <ol class="calc small" style="margin:8px 0 0">${(F.calc || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ol>${notes}</div>`;
+    <ol class="calc small" style="margin:8px 0 0">${(F.calc || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ol>${notes}
+    ${boundaryPicker(F)}${wallPicker(F)}</div>`;
+}
+
+/* The site boundary: grid lines a footing may not reach past (their columns get strap footings). */
+function boundaryPicker(F) {
+  if (!(F.grid || []).length) return "";
+  const on = new Set(F.boundary || []);
+  const boxes = F.grid.map((g) => `<label class="small" style="margin-right:10px;white-space:nowrap"><input type="checkbox" class="fndBoundary"
+    value="${esc(g)}" ${on.has(g) ? "checked" : ""}> ${esc(g)}</label>`).join("");
+  return `<details style="margin-top:8px" ${on.size ? "open" : ""}><summary class="small"><b>Site boundary</b> ·
+    ${on.size ? `grid lines ${esc([...on].join(", "))}` : "none"}: columns on these lines get a pad flush with their outer face,
+    strapped to the next column in</summary><div style="margin-top:6px">${boxes}</div></details>`;
+}
+
+/* The office's rule: a wall under every first-floor beam, unless marked "no wall" here. */
+function wallPicker(F) {
+  const W = F.walls || [];
+  if (!W.length) return "";
+  const off = W.filter((w) => !w.wall).length;
+  const boxes = W.map((w) => `<label class="small" style="margin-right:10px;white-space:nowrap"><input type="checkbox" class="fndWall"
+    value="${esc(w.key)}" ${w.wall ? "checked" : ""}> ${esc(w.key.replace("~", " – "))}</label>`).join("");
+  return `<details style="margin-top:6px"><summary class="small"><b>Walls under the first-floor beams</b> ·
+    ${off ? `${off} beam${off > 1 ? "s" : ""} with no wall` : "a wall under every beam"} (untick a beam with no wall under it:
+    its strip footing goes)</summary><div style="margin-top:6px">${boxes}</div></details>`;
+}
+
+async function decideFoundation(key, choice, what) {
+  try {
+    const r = await api("POST", "/api/design/decide", { key, choice });
+    if (r.results && D.state) D.state.results = r.results;
+    setSnap(r);
+    toast(`${what}: foundation redesigned. Make the details again to draw it.`);
+    D.sel = null;
+    drawDesignMain(); drawCalc();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function chooseFoundation(system) {
@@ -239,8 +278,9 @@ function drawCalc() {
   if (!["beams", "columns"].includes(D.tab)) {
     const it = elementItems(r, D.tab).find((x) => x._id === D.sel);
     if (!it) { box.innerHTML = ""; return; }
-    const kind = D.tab === "footings" ? ({ pad: "Pad footing", combined: "Combined footing", strip: "Strip footing", raft: "Raft",
-      "pile cap": "Pile cap" }[it.kind] || "Footing") : { slabs: "Slab panel", stairs: "Staircase" }[D.tab];
+    const kind = D.tab === "footings" ? ({ pad: "Pad footing", "rectangular pad": "Rectangular pad", "eccentric pad": "Eccentric pad",
+      "strap footing": "Strap footing", combined: "Combined footing", strip: "Strip footing", raft: "Raft", "pile cap": "Pile cap",
+      "strap beam": "Strap beam", "ground beam": "Ground beam" }[it.kind] || "Footing") : { slabs: "Slab panel", stairs: "Staircase" }[D.tab];
     let h2 = `<div class="kind">${kind} design · BS 8110</div><h2>${esc(kind)} ${esc(it._id)}</h2>`;
     if (D.tab === "stairs") h2 += stairPanel(it);
     h2 += `<ol class="calc">${(it.calc || []).map((l) => `<li class="${l.startsWith("    ") ? "provide" : ""}">${esc(l.trim())}</li>`).join("")}</ol>`;

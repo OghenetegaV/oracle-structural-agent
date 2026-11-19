@@ -261,6 +261,10 @@ class Project:
             v.include = v.id in chosen
         self.setup()
         report = import_levels(self)
+        added = self._grid_for_off_grid_beams(report)
+        if added:                                       # read the GA again, on the grid with its new lines
+            self.setup()
+            report = import_levels(self)
         parts = [f"{l['name']}: {l['columns']} columns, {l['beam_segments']} beam segments, {l['slab_bays']} slab bays"
                  + (f", {l['void_bays']} void bay{'s' if l['void_bays'] != 1 else ''}" if l.get("void_bays") else "")
                  + (f", {l['stair_bays']} stair bay{'s' if l['stair_bays'] != 1 else ''}" if l.get("stair_bays") else "")
@@ -269,6 +273,9 @@ class Project:
         check = []
         if report["off_grid_columns"]:
             check.append(f"{report['off_grid_columns']} column(s) are off the grid and were not read.")
+        if added:
+            text += (f" Added grid line{'s' if len(added) > 1 else ''} {', '.join(added)} for beams drawn off the grid; "
+                     "rename or delete them on the Grid step.")
         for l in report["levels"]:
             off = l.get("off_grid") or []
             if off:
@@ -285,6 +292,36 @@ class Project:
         text += " Every member starts at the standard initial size; the Design step sets the real ones."
         self.chat.append({"role": "note", "text": text})
         return report
+
+    def _grid_for_off_grid_beams(self, report: dict) -> list:
+        """A grid line under every beam the GA draws off the grid (the office's rule: Studio adds them, named after
+        the line before them, "3a"), so the beam is read and designed like any other. Lines the beams of several
+        levels share are added once. Returns the labels added."""
+        from .ga_import import SNAP_BEAM_MM
+        if self.grid is None:
+            return []
+        lines = []
+        for lv in report.get("levels", []):
+            for orient, pos, lo, hi in lv.get("off_grid_lines") or []:
+                across = [a.pos for a in (self.grid.h if orient == "V" else self.grid.v)]
+                if not any(min(hi, b) - max(lo, a) >= 0.6 * (b - a) for a, b in zip(across, across[1:])):
+                    continue                            # a stub that frames into nothing: it would not be read
+
+                same = next((q for q in lines if q[0] == orient and abs(q[1] - pos) < 150), None)
+                if same is None:
+                    lines.append([orient, pos])
+        added = []
+        for orient, pos in lines:
+            axes = self.grid.v if orient == "V" else self.grid.h
+            if any(abs(a.pos - pos) < SNAP_BEAM_MM for a in axes):
+                continue                                # snapped to a line already (or one just added)
+            if not axes or pos < min(a.pos for a in axes) - 3000 or pos > max(a.pos for a in axes) + 3000:
+                continue                                # far outside the building: not a beam of it
+            k = self.grid.insert(orient, round(pos, 1))
+            ax = axes[k]
+            self.extra_axes.append({"orient": orient, "pos": ax.pos, "label": ax.label})
+            added.append(ax.label)
+        return added
 
     def create_new_ga(self) -> None:
         self.mode, self.mode_chosen = "architecture", True

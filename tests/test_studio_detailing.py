@@ -82,8 +82,8 @@ class PadFootings(unittest.TestCase):
         pad = design_pad(Pad("B/2", 0, 0, (300, 300), (4, 16), 600.0, 400.0, 1480.0), DesignBasis())
         self.assertEqual(pad.B, 2750)
         self.assertEqual(pad.B % 50, 0)
-        self.assertIn(pad.h, (300, 350, 400, 450, 500))
-        self.assertIn((pad.dia, pad.spacing), [(d, s) for d in (10, 12) for s in (125, 150, 175, 200)])
+        self.assertIn(pad.h, (300, 350, 400, 450, 500, 550, 600))
+        self.assertIn((pad.dia, pad.spacing), [(d, s) for d in (10, 12, 16) for s in (125, 150, 175, 200)])
         self.assertGreaterEqual(pad.B ** 2 / 1e6 * 150, 1.1 * 1000)
         # the steel provided carries the moment at the column face: M = p B a² / 2
         a = (pad.B - 300) / 2000.0
@@ -340,6 +340,61 @@ class Foundations(unittest.TestCase):
         self.assertGreater(wide.B, 675)
         self.assertLessEqual(wide.p_serv, 75.0 + 1)
 
+    def test_a_pad_crowded_one_way_is_made_rectangular_not_combined(self):
+        from oracle.studio.detailing.foundation_design import Pad, design_pad, rectangular_pads, _rect, _close
+        b = DesignBasis(bearing=100.0)
+        a = design_pad(Pad("A/1", 0.0, 0.0, (225, 225), (4, 16), 300.0, 100.0, 580.0), b)
+        c = design_pad(Pad("A/2", 2200.0, 0.0, (225, 225), (4, 16), 300.0, 100.0, 580.0), b)
+        self.assertTrue(_close(_rect(a), _rect(c)))                               # 2.1 m squares, 2.2 m apart
+        changed = rectangular_pads([a, c], b)
+        self.assertEqual(len(changed), 2)
+        self.assertFalse(_close(_rect(a), _rect(c)))                              # now 300 mm or more apart
+        self.assertLess(a.B, a.Ly)                                                # narrow towards its neighbour
+        self.assertLessEqual(a.Ly, 2 * a.B)
+        self.assertLessEqual(a.p_serv, 100.0 + 0.5)
+        self.assertEqual(a.shape, "rectangular")
+
+    def test_a_boundary_column_gets_a_strap_footing(self):
+        from types import SimpleNamespace as NS
+        from oracle.studio.detailing.foundation_design import Pad, design_pad, strap_footings
+        b = DesignBasis()
+        edge = design_pad(Pad("A/1", 0.0, 0.0, (225, 225), (4, 16), 300.0, 100.0, 580.0, ij=(0, 0)), b)
+        inner = design_pad(Pad("A/2", 5000.0, 0.0, (225, 225), (4, 16), 300.0, 100.0, 580.0, ij=(1, 0)), b)
+        grid = NS(v=[NS(label="1", pos=0.0), NS(label="2", pos=5000.0)], h=[NS(label="A", pos=0.0)])
+        beams = strap_footings([edge, inner], {"1"}, grid, b, [])
+        self.assertEqual(len(beams), 1)
+        self.assertEqual(edge.shape, "strap")
+        self.assertAlmostEqual(edge.cx - edge.B / 2, -112.5, delta=1)               # flush with the column's outer face
+        e = edge.B / 2 - 112.5
+        self.assertAlmostEqual(beams[0].M, 580.0 * e / 1000, delta=0.5)             # M = Nu e
+        self.assertAlmostEqual(beams[0].V, 580.0 * e / (5000 - e), delta=0.5)       # V = Nu e / (l − e)
+        self.assertTrue(beams[0].ok and beams[0].top and beams[0].links[0] == 10)    # R10 links
+        self.assertLessEqual(edge.p_serv, b.bearing + 0.5)
+
+    def test_more_than_six_piles_by_bending_theory(self):
+        from oracle.studio.detailing.foundation_design import Pad, PileCap, design_cap
+        col = Pad("B/2", 0.0, 0.0, (400, 400), (8, 20), 3000.0, 1500.0, 6600.0)
+        cap = design_cap(PileCap("PC1", [col]), DesignBasis(pile_capacity=600.0, pile_dia=450.0))
+        self.assertEqual(cap.n, 9)                                                  # 1.1 × 4500 / 600 = 8.25 → a 3 × 3 grid
+        self.assertTrue(cap.ok, cap.problems)
+        self.assertTrue(any("bending theory" in line for line in cap.calc))
+
+    def test_a_raft_is_thickened_under_the_columns_for_punching(self):
+        from oracle.studio.detailing.foundation_design import Pad, Raft, design_raft
+        pads = [Pad(f"P{i}{j}", i * 6000.0, j * 6000.0, (400, 400), (8, 20), 1500.0, 800.0, 3380.0)
+                for i in range(3) for j in range(3)]
+        r = design_raft(Raft(-700, -700, 12700, 12700), pads, 0.0, (6000, 6000), DesignBasis(bearing=150.0))
+        self.assertTrue(r.ok, r.problems)
+        self.assertGreater(r.drop_h, r.h)
+        self.assertGreaterEqual(r.drop, 2000)                                        # a third of the 6 m span at least
+
+    def test_strips_are_plain_while_their_projection_is_no_more_than_their_depth(self):
+        from oracle.studio.detailing.foundation_design import Strip, design_strip
+        s = design_strip(Strip("S1", (0, 0), (4000, 0), "x", 12.0), DesignBasis())
+        self.assertEqual(s.trans, ())                                               # plain concrete, as the office's
+        wide = design_strip(Strip("S2", (0, 0), (4000, 0), "x", 120.0), DesignBasis(bearing=75.0))
+        self.assertTrue(wide.trans)                                                 # wide: reinforced across
+
     def test_a_pile_cap_by_the_truss_method(self):
         from oracle.studio.detailing.foundation_design import Pad, PileCap, design_cap
         col = Pad("B/2", 0.0, 0.0, (300, 300), (4, 16), 700.0, 300.0, 1460.0)
@@ -377,7 +432,8 @@ class DetailDrawings(unittest.TestCase):
     def test_five_drawings_with_their_schedules(self):
         m = self.manifest
         # the set in the office's order: starter pages, foundations, columns, stairs, GA, slabs, beams
-        self.assertEqual([d["number"] for d in m["drawings"]], ["S-001", "S-101", "S-301", "S-501", "S-010", "S-401", "S-201"])
+        self.assertEqual([d["number"] for d in m["drawings"]], ["S-001", "S-101", "S-301", "S-501", "S-010", "S-401", "S-402",
+                                                          "S-201", "S-202"])      # beams and slabs: one drawing per floor
         out = details.details_dir(self.p)
         for d in m["drawings"]:
             self.assertTrue((out / d["dxf"]).exists(), d["dxf"])
@@ -390,7 +446,7 @@ class DetailDrawings(unittest.TestCase):
             self.assertEqual(sum(1 for r in rows[1:] if len(r) > 1 and r[1]), d["bars"])     # one row per mark
             self.assertTrue(any(r and r[0] == "Total mass" for r in rows))
         for key in ("foundations", "columns", "beams", "slabs"):
-            d = next(x for x in m["drawings"] if x["key"] == key)
+            d = next(x for x in m["drawings"] if x["kind"] == key)
             self.assertGreater(d["bars"], 0, key)
             self.assertGreater(d["total_kg"], 0, key)
         self.assertTrue(details.zip_path(self.p).exists())
@@ -403,8 +459,12 @@ class DetailDrawings(unittest.TestCase):
         self.assertLessEqual(kinds, {"continuous", "discontinuous"})         # a full frame has no free edge
         self.assertIn("continuous", kinds)
         self.assertIn("discontinuous", kinds)
-        slabs = next(x for x in self.manifest["drawings"] if x["key"] == "slabs")
-        self.assertEqual(len(slabs["panels"]), len(panels) * sum(1 for r in self.p.analysis() if r["slabs"]))
+        slabs = [x for x in self.manifest["drawings"] if x["kind"] == "slabs"]       # one slab drawing per floor
+        self.assertEqual(len(slabs), sum(1 for r in self.p.analysis() if r["slabs"]))
+        self.assertEqual([x["number"] for x in slabs], [f"S-4{n:02d}" for n in range(1, len(slabs) + 1)])
+        self.assertTrue(all(len(x["panels"]) == len(panels) for x in slabs))
+        beams = [x for x in self.manifest["drawings"] if x["kind"] == "beams"]
+        self.assertEqual([x["number"] for x in beams], [f"S-2{n:02d}" for n in range(1, len(beams) + 1)])
 
     def test_a_panel_beside_a_much_heavier_one_is_designed_from_the_plates(self):
         from oracle.studio.detailing.slab import design_slabs
@@ -427,7 +487,7 @@ class DetailDrawings(unittest.TestCase):
         import re
         import ezdxf
         out = details.details_dir(self.p)
-        doc = ezdxf.readfile(out / next(d["dxf"] for d in self.manifest["drawings"] if d["key"] == "beams"))
+        doc = ezdxf.readfile(out / next(d["dxf"] for d in self.manifest["drawings"] if d["kind"] == "beams"))
         msp = doc.modelspace()
         layers = {e.dxf.layer for e in msp}
         for layer in ("Front Elevation Line", "Rebar Line", "Link Line", "Leader Line", "Rebar Label", "Top Rebar Label",
@@ -489,7 +549,7 @@ class DetailDrawings(unittest.TestCase):
         # the starters are scheduled with the columns now, not with the footings
         fdoc = ezdxf.readfile(out / next(d["dxf"] for d in self.manifest["drawings"] if d["key"] == "foundations"))
         ftexts = [e.dxf.text for e in fdoc.modelspace().query("TEXT")]
-        self.assertTrue(any("SEE COLUMN DETAILS (S-301)" in t for t in ftexts))
+        self.assertTrue(any("see column" in t for t in ftexts))                 # the office's "see column details for starter bars"
 
     def test_the_staircase_drawing_follows_the_house_style(self):
         import re
@@ -553,7 +613,7 @@ class DetailDrawings(unittest.TestCase):
         raft = design_foundations(self.p, self.results, DesignBasis(), system="raft")
         self.assertEqual((raft.system, raft.chosen_by), ("raft", "engineer"))
         self.assertTrue(raft.raft.ok, raft.raft.problems)
-        self.assertTrue(all(p.h == raft.raft.h for p in raft.pads))               # the column starters follow
+        self.assertTrue(all(p.h == (raft.raft.drop_h or raft.raft.h) for p in raft.pads))   # the column starters follow
         for system, fdx, word in (("raft", raft, "RAFT"), ("piles", weak, "PILE CAP")):
             out = detail_foundations(self.p, self.results, DesignBasis(), self.dir / f"fdn-{system}", fd=fdx)
             texts = " ".join(e.dxf.text for e in ezdxf.readfile(out["dxf"]).modelspace().query("TEXT"))
@@ -578,7 +638,8 @@ class DetailDrawings(unittest.TestCase):
             self.assertIn(k, panel)
         self.assertTrue(panel["calc"])
         self.assertTrue(e.get("footings"))
-        self.assertTrue(all(f["B"] >= 1000 and f["calc"] for f in e["footings"]))
+        self.assertTrue(all((f["B"] >= 1000 or f["kind"] in ("strip", "strap beam", "ground beam")) and f["calc"]
+                            for f in e["footings"]))
         self.assertIn("stairs", e)
 
     def test_the_slab_top_bars_have_their_distribution_bars(self):
@@ -591,7 +652,9 @@ class DetailDrawings(unittest.TestCase):
         self.assertTrue(dist and len(dist) >= len(tops))
         self.assertTrue(all(st.dia == 10 and st.s == 200 for st in dist))
         self.assertEqual(return_length(225, 5000, 20), 700)                  # 225 - 2 x 20 + 0.1 x 5000 = 685 -> 700
-        self.assertEqual(cantilever_return(12, 2000, 25), 600)               # max(40 x 12 = 480, 0.3 x 2000 = 600)
+        self.assertEqual(cantilever_return(12, 1200, 5000, 20), 3000)        # 1180 + max(1.5 x 1200, 0.3 x 5000, 45 x 12) = 2980
+        self.assertEqual(cantilever_return(12, 1000, 6000, 20), 2800)        # 0.3 l governs: 980 + 1800
+        self.assertEqual(cantilever_return(16, 300, 0, 20), 1000)            # 45 dia governs: 280 + 720
 
     def test_the_title_block_carries_the_projects_details(self):
         import ezdxf
@@ -676,7 +739,7 @@ class DetailDrawings(unittest.TestCase):
         for layer in ("Axis Line(Dir 1)", "S-GRID-IDEN", "Beams", "beam name", "Slab Label", "G-ANNO-TEXT", "CALLOUT TEXT"):
             self.assertIn(layer, layers)
         # the beam names are the beam drawing's
-        bdoc = ezdxf.readfile(out / next(x for x in self.manifest["drawings"] if x["key"] == "beams")["dxf"])
+        bdoc = ezdxf.readfile(out / next(x for x in self.manifest["drawings"] if x["kind"] == "beams")["dxf"])
         detail_names = {t.split(" (")[0] for t in (e.dxf.text for e in bdoc.modelspace().query("TEXT")) if t.startswith("F.F BEAM")}
         ga_names = {t.split(" (")[0] for t in texts if t.startswith("F.F BEAM")}
         self.assertTrue(ga_names and ga_names <= detail_names)
@@ -686,7 +749,7 @@ class DetailDrawings(unittest.TestCase):
         import ezdxf
         from oracle.studio.detailing.slab import stock_lengths
         out = details.details_dir(self.p)
-        doc = ezdxf.readfile(out / next(d["dxf"] for d in self.manifest["drawings"] if d["key"] == "slabs"))
+        doc = ezdxf.readfile(out / next(d["dxf"] for d in self.manifest["drawings"] if d["kind"] == "slabs"))
         msp = doc.modelspace()
         layers = {e.dxf.layer for e in msp}
         for layer in ("BOTTOM BAR", "TOP BARS", "RBarSpanLines", "RBar_TOP", "RBarLabel_BOT", "Axis Line(Dir 1)",
@@ -785,7 +848,7 @@ class DetailDrawings(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(j["state"], "done", j.get("error"))
         m = j["result"]["manifest"]
-        beams = next(d for d in m["drawings"] if d["key"] == "beams")
+        beams = next(d for d in m["drawings"] if d["kind"] == "beams")
         self.assertEqual(client.get(f"/api/details/file/{beams['dxf']}").status_code, 200)
         self.assertIn("Member", client.get(f"/api/details/file/{beams['csv']}").text)
         self.assertEqual(client.get("/api/details/file/..%2F..%2Fsecret.txt").status_code, 404)

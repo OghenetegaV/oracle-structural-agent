@@ -42,7 +42,7 @@ Otherwise the coefficients are used, and the plate moments are shown beside them
 Each panel edge is one of three kinds:
 - **continuous**, where another slab panel lies across it;
 - **discontinuous**, where the edge sits on a beam with no slab beyond;
-- **free**, where it has no beam under it.
+- **free**, where it has no beam under it. At a free edge (a cantilever) the bottom bars run to the edge less cover, turn up (h − 2c − φ, at least 12φ) and return along the top over the cantilever to its support and on into the span behind by the greatest of **1.5k, 0.3l and 45φ** (k the cantilever, l the span behind it; IStructE Detailing Manual, cantilever slabs). This return is the cantilever's top steel.
 
 Free edges are reported: the GA should put a beam there. Where two panels of an L-shaped or ring slab meet with no beam between them, the edge counts as continuous.
 

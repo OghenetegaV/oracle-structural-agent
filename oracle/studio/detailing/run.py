@@ -109,31 +109,53 @@ def run(project, results: dict, basis, progress: Optional[Callable] = None, out_
     made["foundations"] = detail_foundations(project, results, basis, out_dir, pads=pads, fd=fd)
     step(3)
     made["columns"] = detail_columns(project, results, basis, out_dir, pads=pads)
+    # beams and slabs: one drawing per floor, as the office issues them (S-201, S-202, ...; S-401, S-402, ...)
+    per_floor = {"beams": [], "slabs": []}
     step(4)
-    made["beams"] = detail_beams(project, results, basis, out_dir)
+    n = 0
+    for k, lvr in enumerate(results["levels"]):
+        if not lvr.get("beams"):
+            continue
+        n += 1
+        m = detail_beams(project, results, basis, out_dir, number=f"S-2{n:02d}", levels=[k])
+        if m["bars"]:
+            per_floor["beams"].append((k, f"S-2{n:02d}", m))
+        else:
+            n -= 1
     step(5)
-    made["slabs"] = detail_slabs(project, results, basis, out_dir)
+    from .slab import design_slabs
+    designed = design_slabs(project, results, basis, project.analysis())
+    for n, (k, panels) in enumerate([(k, ps) for k, ps in designed if ps], start=1):
+        per_floor["slabs"].append((k, f"S-4{n:02d}", detail_slabs(project, results, basis, out_dir, designed=[(k, panels)],
+                                                                  number=f"S-4{n:02d}")))
     step(6)
     made["stairs"] = detail_stairs(project, results, basis, out_dir)
     step(7)
     made["ga"] = detail_ga(project, results, basis, out_dir)
     step(8)
-    numbers = {key: number for key, number, _t, _s in DRAWINGS}
+    # the set, in its order: each drawing (key, kind, number, title, scale, what it made)
+    issue = []
+    for key, number, title, scale in DRAWINGS:
+        if key in per_floor:
+            for k, num, m in per_floor[key]:
+                floor = project.levels[k].ga.name
+                issue.append((f"{key}-{k + 1}", key, num, f"{floor} {title[0].lower()}{title[1:]}",
+                              scale, m, f"{floor.upper()} {LIST_NAMES[key]}"))
+        elif key != "starter":
+            issue.append((key, key, number, title, scale, made[key], LIST_NAMES.get(key, "")))
     entries = []
-    for key, number, _title, _scale in DRAWINGS:
-        if key == "starter":
-            continue
-        if key == "ga":
-            entries += [(f"{name.upper()} GENERAL ARRANGEMENT", number, 1) for name in made["ga"]["levels"]]
+    for key, kind, number, _title, _scale, m, list_name in issue:
+        if kind == "ga":
+            entries += [(f"{name.upper()} GENERAL ARRANGEMENT", number, 1) for name in m["levels"]]
         else:
-            entries.append((LIST_NAMES[key], numbers[key], made[key]["sheets"]))
+            entries.append((list_name, number, m["sheets"]))
     made["starter"] = detail_starter(project, entries, out_dir)
+    issue.insert(0, ("starter", "starter", "S-001", "Drawing list and general note", 50, made["starter"], ""))
     step(9)
     drawings = []
-    for key, number, title, scale in DRAWINGS:
-        m = made[key]
+    for key, kind, number, title, scale, m, _list_name in issue:
         extra = {k: m[k] for k in ("types", "panels", "stairs", "levels", "rows") if k in m}
-        drawings.append({"key": key, "number": number, "title": title, "scale": scale, "dxf": Path(m["dxf"]).name,
+        drawings.append({"key": key, "kind": kind, "number": number, "title": title, "scale": scale, "dxf": Path(m["dxf"]).name,
                          "csv": Path(m["csv"]).name if m.get("csv") else None, "sheets": m["sheets"], "bars": m["bars"],
                          "mass": {str(k): v for k, v in m["mass"].items()},
                          "total_kg": round(sum(m["mass"].values()), 1), "notes": list(m.get("notes", []))[:40],

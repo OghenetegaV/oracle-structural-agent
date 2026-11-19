@@ -41,9 +41,13 @@ from ..bs8110 import area, flexure, vc_table38
 
 PAD_MIN = 1000                        # mm, the smallest footing
 PAD_STEP = 50                         # footings grow in 50 mm steps
-PAD_DEPTHS = (300, 350, 400, 450, 500)
-PAD_BARS = (10, 12)
+PAD_DEPTHS = (300, 350, 400, 450, 500, 550, 600, 650, 700, 750)
+PAD_BARS = (10, 12, 16)
 PAD_SPACINGS = (200, 175, 150, 125)
+PAD_RATIO = 2.0                       # a rectangular pad no longer than twice its width
+GB_WIDTH = 225                        # ground beams (straps and ties), the office's blockwall width
+GB_DEPTHS = (450, 525, 600, 675, 750, 900, 1050, 1200)
+PILE_TOLERANCE = 75.0                 # mm, a pile out of position (the piling specification's tolerance)
 BIG_BARS = (12, 16, 20, 25)           # combined footings, rafts and pile caps
 CLOSE = 300.0                         # footings closer than this are combined
 PROJECTION = 300.0                    # a combined footing reaches at least this beyond its columns' faces
@@ -68,14 +72,14 @@ def _ceil50(v: float) -> int:
 
 
 def _mesh(as_req: float, dias=BIG_BARS, spacings=PAD_SPACINGS) -> tuple:
-    """(dia, spacing, As per m): the lightest bar at the widest spacing that gives As (mm² per m)."""
+    """(dia, spacing, As per m): the lightest bar at the widest spacing that gives As (mm² per m); None when even the
+    largest bar at the closest spacing does not (the section is then too shallow)."""
     for dia in dias:
         for s in spacings:
             prov = 1000.0 * area(dia) / s
             if prov + 1e-6 >= as_req:
                 return dia, s, prov
-    dia, s = dias[-1], spacings[-1]
-    return dia, s, 1000.0 * area(dia) / s
+    return None
 
 
 # --- pads -----------------------------------------------------------------------------------------------------------------
@@ -104,84 +108,352 @@ class Pad:
     type: str = ""
     kind: str = "pad"           # what the column stands on: "pad" | "combined" | "raft" | "pile cap"
     on: str = ""                # the name of that footing ("CF1", "RAFT", "PC2")
+    Ly: int = 0                 # the pad's side along y (B is its side along x); a square pad has Ly = B
+    ex: float = 0.0             # the pad's centre off the column's centre (eccentric pads, strap footings)
+    ey: float = 0.0
+    n_y: int = 0                # bars running along y (n is the bars running along x)
+    shape: str = "square"       # "square" | "rectangular" | "eccentric" | "strap"
+    ij: tuple = ()              # the column's grid node
+    straps: list = field(default_factory=list)      # (axis, l, e): the straps that balance an eccentric pad
+
+    @property
+    def cx(self) -> float:
+        """The pad's centre on plan."""
+        return self.x + self.ex
+
+    @property
+    def cy(self) -> float:
+        return self.y + self.ey
 
 
-def design_pad(pad: Pad, basis) -> Pad:
-    """A square pad: the smallest B (from 1000 mm, in 50 mm steps) the soil carries, then the first depth of
-    300, 350, 400, 450, 500 mm at which bending, shear, punching and the column face all pass with Y10 or Y12
-    at 200, 175, 150 or 125 mm each way."""
+def pad_bars(side: float, s: float, cover: float) -> int:
+    """The office's count of bars across a side: (side − 2 covers) / spacing, rounded up, plus one."""
+    return int(math.ceil((side - 2 * cover) / s - 1e-9)) + 1
+
+
+def _punching_perimeter(Lx, Ly, xc, yc, cb, ch, r) -> tuple:
+    """The rectangular perimeter r beyond the column's faces, clipped to the footing: (u, area inside, whole)."""
+    x0, x1 = max(xc - cb / 2 - r, 0.0), min(xc + cb / 2 + r, Lx)
+    y0, y1 = max(yc - ch / 2 - r, 0.0), min(yc + ch / 2 + r, Ly)
+    wx, wy = x1 - x0, y1 - y0
+    u = (wx if y0 > 0 else 0) + (wx if y1 < Ly else 0) + (wy if x0 > 0 else 0) + (wy if x1 < Lx else 0)
+    return u, wx * wy, u == 0
+
+
+def design_pad(pad: Pad, basis, size: Optional[tuple] = None, ecc: tuple = (0.0, 0.0), strapped: tuple = ()) -> Pad:
+    """A pad footing to BS 8110 cl 3.11.2–3.11.3 and 3.7.7.
+
+    Square by default: the smallest side (from 1000 mm, in 50 mm steps) the soil carries. Given a `size` (Lx, Ly) it
+    is rectangular; given `ecc` (the pad's centre off the column's) it is eccentric, and the ground pressure is
+    trapezoidal, p = N/A (1 + 6ex/Lx + 6ey/Ly), kept inside the middle third so no part of the base lifts; `strapped`
+    ((axis, l, e) for each strap beam to an inner column) balances the eccentricity, so the pressure is uniform under
+    the larger reaction R = N (1 + Σ e/(l − e)).
+
+    The depth is the first of 300 … 750 mm at which bending at the column (or strap) face, shear at d from it,
+    punching at 1.5d and the column face all pass, with Y10, Y12 or Y16 at 200, 175, 150 or 125 mm, the office's
+    widest spacing first. Footings have no links, so vc takes the depth factor down to 0.67 (Table 3.8)."""
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
-    n_serv = pad.gk + pad.qk
-    area_req = 1.1 * n_serv / q
-    B = max(PAD_MIN, _ceil50(math.sqrt(area_req) * 1000))
-    pad.B = B
-    Bm = B / 1000
-    pad.p_serv = round(1.1 * n_serv / Bm ** 2, 1)
-    pad.p_ult = p = pad.nu / Bm ** 2                                   # kN/m², net upward at ultimate
+    N = pad.gk + pad.qk
+    ex, ey = ecc
+    if size is None:
+        B = max(PAD_MIN, _ceil50(math.sqrt(1.1 * N / q) * 1000))
+        Lx = Ly = B
+    else:
+        Lx, Ly = int(size[0]), int(size[1])
+    pad.B, pad.Ly, pad.ex, pad.ey = Lx, Ly, ex, ey
+    pad.straps = list(strapped)
+    pad.shape = "strap" if strapped else "eccentric" if (ex or ey) else "square" if Lx == Ly else "rectangular"
+    A = Lx * Ly / 1e6
     cb, ch = pad.col
-    cmin = min(cb, ch)
-    a = (B - cmin) / 2
-    pad.calc += [f"Service load N = Gk + Qk = {pad.gk:.0f} + {pad.qk:.0f} = {n_serv:.0f} kN; with 10% for the footing, "
-                 f"area = 1.1N / {q:g} = {area_req:.2f} m² → B = {B} mm square (from {PAD_MIN}, in {PAD_STEP} mm steps)",
-                 f"Bearing pressure under service load {pad.p_serv:.0f} kN/m² ≤ {q:g} kN/m²; ultimate pressure p = {p:.0f} kN/m²"]
-    span = B - 2 * c_
+    lines = []
+    if strapped:
+        k = sum(e / (l - e) for _ax, l, e in strapped)
+        R, Ru, f = N * (1 + k), pad.nu * (1 + k), 1.0
+        lines.append(f"Strap footing: the pad's centre is {', '.join(f'{e:.0f} mm' for _a, _l, e in strapped)} off the column; "
+                     f"the strap beam{'s' if len(strapped) > 1 else ''} to the inner column{'s' if len(strapped) > 1 else ''} "
+                     f"(l = {', '.join(f'{l:.0f}' for _a, l, _e in strapped)} mm) balance it, so the pad carries "
+                     f"R = N(1 + Σe/(l − e)) = {R:.0f} kN with a uniform pressure")
+    else:
+        kx, ky = 6 * abs(ex) / Lx, 6 * abs(ey) / Ly
+        R, Ru, f = N, pad.nu, 1 + kx + ky
+        if ex or ey:
+            lines.append(f"Eccentric pad: the column sits {abs(ex):.0f}, {abs(ey):.0f} mm off its centre; pressure "
+                         f"p = N/A (1 + 6ex/Lx + 6ey/Ly), factor {f:.2f}"
+                         + ("" if kx + ky <= 1 + 1e-9 else " — outside the middle third: part of the base would lift"))
+    pad.p_serv = round(1.1 * R / A * f, 1)
+    pad.p_ult = p = Ru / A * f                                          # kN/m², net upward at ultimate, the most
+    shape = (f"{Lx} mm square" if Lx == Ly else f"{Lx} × {Ly} mm")
+    lines.insert(0, f"Service load N = Gk + Qk = {pad.gk:.0f} + {pad.qk:.0f} = {N:.0f} kN; with 10% for the footing, "
+                    f"area = 1.1N / {q:g} = {1.1 * R / q:.2f} m²{' (of R)' if strapped else ''} → {shape}"
+                    + (f" (from {PAD_MIN}, in {PAD_STEP} mm steps)" if size is None else ""))
+    lines.append(f"Bearing pressure under service load {pad.p_serv:.0f} kN/m² {'≤' if pad.p_serv <= q + 0.5 else '>'} "
+                 f"{q:g} kN/m²; ultimate pressure p = {p:.0f} kN/m²")
+    pad.calc += lines
+    # the column in the pad's own frame, and the cantilevers from its faces (or the strap's) each way
+    xc, yc = Lx / 2 - ex, Ly / 2 - ey
+    along = {ax for ax, _l, _e in strapped}
+    ax_ = 0.0 if "x" in along else max(xc - cb / 2, Lx - xc - cb / 2)       # bars along x bend about y
+    ay_ = 0.0 if "y" in along else max(yc - ch / 2, Ly - yc - ch / 2)
+    Mx = p * Ly / 1000 * (ax_ / 1000) ** 2 / 2
+    My = p * Lx / 1000 * (ay_ / 1000) ** 2 / 2
+    vmax = min(0.8 * math.sqrt(fcu), 5.0)
+    u0 = (cb if 0 < yc - ch / 2 else 0) + (cb if yc + ch / 2 < Ly else 0) + (ch if 0 < xc - cb / 2 else 0) + \
+         (ch if xc + cb / 2 < Lx else 0)
+    u0 = max(u0, cb + ch)
     for h in PAD_DEPTHS:
         best = None
-        for dia in PAD_BARS:
-            d = h - c_ - dia
-            M = p * Bm * (a / 1000) ** 2 / 2                            # kNm across the full width
-            f = flexure(M, B, d, fcu, fy)
-            if f["doubly"]:
-                continue
-            As = max(f["As"], 0.0013 * B * h)
-            for s in PAD_SPACINGS:
-                n = int((span - dia) // s) + 1
-                if n * area(dia) + 1e-6 >= As:
-                    best = (dia, d, M, f, As, n, s)
+        for s in PAD_SPACINGS:
+            for dia in PAD_BARS:
+                d = h - c_ - dia
+                fx_, fy_ = flexure(Mx, Ly, d, fcu, fy), flexure(My, Lx, d, fcu, fy)
+                if fx_["doubly"] or fy_["doubly"]:
+                    continue
+                nx, ny = pad_bars(Ly, s, c_), pad_bars(Lx, s, c_)
+                if nx * area(dia) + 1e-6 >= max(fx_["As"], 0.0013 * Ly * h) and \
+                        ny * area(dia) + 1e-6 >= max(fy_["As"], 0.0013 * Lx * h):
+                    best = (dia, d, fx_, fy_, nx, ny, s)
                     break
             if best:
                 break
         if best is None:
-            pad.calc.append(f"h = {h} mm: Y12 at 125 is not enough for the bending")
+            pad.calc.append(f"h = {h} mm: Y16 at 125 is not enough for the bending")
             continue
-        dia, d, M, f, As, n, s = best
-        As_prov = n * area(dia)
-        vc = vc_table38(As_prov, B, d, fcu)
-        V = p * Bm * max(a - d, 0) / 1000
-        v = V * 1e3 / (B * d)
-        crit = 3 * d
-        if cb + crit < B and ch + crit < B:
-            u = 2 * (cb + ch) + 4 * crit
-            Vp = pad.nu - p * (cb + crit) * (ch + crit) / 1e6
-            vp = Vp * 1e3 / (u * d)
-        else:
-            u, Vp, vp = 0, 0.0, 0.0
-        vface = pad.nu * 1e3 / (2 * (cb + ch) * d)
-        vmax = min(0.8 * math.sqrt(fcu), 5.0)
-        if v <= vc and vp <= vc and vface <= vmax:
-            pad.h, pad.d, pad.dia, pad.n, pad.spacing = h, d, dia, n, s
+        dia, d, fx_, fy_, nx, ny, s = best
+        vcx = vc_table38(nx * area(dia), Ly, d, fcu, links=False)
+        vcy = vc_table38(ny * area(dia), Lx, d, fcu, links=False)
+        vx = p * Ly / 1000 * max(ax_ - d, 0) / 1000 * 1e3 / (Ly * d)
+        vy = p * Lx / 1000 * max(ay_ - d, 0) / 1000 * 1e3 / (Lx * d)
+        vc = min(vcx, vcy)
+        u, inside, whole = _punching_perimeter(Lx, Ly, xc, yc, cb, ch, 1.5 * d)
+        vp = 0.0 if whole else max(pad.nu * (1 + (sum(e / (l - e) for _a, l, e in strapped))) - p * inside / 1e6, 0) * 1e3 / (u * d)
+        vface = Ru * 1e3 / (u0 * d)
+        if vx <= vcx and vy <= vcy and vp <= vc and vface <= vmax:
+            pad.h, pad.d, pad.dia, pad.n, pad.n_y, pad.spacing = h, d, dia, nx, ny, s
+            nominal = " (nominal: the strap carries this way)"
             pad.calc += [
                 f"Try h = {h} mm, d = h − cover − φ = {d:.0f} mm",
-                f"Bending at the column face (cl 3.11.2.2): a = {a:.0f} mm, M = pBa²/2 = {M:.1f} kNm, K = {f['K']:.3f}, "
-                f"z = {f['z']:.0f} mm, As = {f['As']:.0f} mm² (min 0.13% bh = {0.0013 * B * h:.0f}) → {n}Y{dia} at {s} "
-                f"({As_prov:.0f} mm²) each way",
-                f"Shear at d from the face (cl 3.11.3.3): V = {V:.0f} kN, v = {v:.2f} N/mm² ≤ vc = {vc:.2f} N/mm²",
-                (f"Punching at 1.5d (cl 3.7.7): u = {u:.0f} mm, V = {Vp:.0f} kN, v = {vp:.2f} N/mm² ≤ vc = {vc:.2f} N/mm²"
-                 if u else "Punching: the critical perimeter at 1.5d lies outside the footing, no check needed"),
+                f"Bending at the {'strap or ' if strapped else ''}column face (cl 3.11.2.2): along x, a = {ax_:.0f} mm, "
+                f"M = pLy·a²/2 = {Mx:.1f} kNm{nominal if 'x' in along else ''}; along y, a = {ay_:.0f} mm, M = {My:.1f} kNm"
+                f"{nominal if 'y' in along else ''}; min 0.13% bh",
+                (f"→ {nx}Y{dia} at {s} along x and {ny}Y{dia} at {s} along y" if nx != ny else
+                 f"→ {nx}Y{dia} at {s} ({nx * area(dia):.0f} mm²) each way") + ", U-bars turned up the sides",
+                f"Shear at d from the face (cl 3.11.3.3): v = {max(vx, vy):.2f} N/mm² ≤ vc = {vc:.2f} N/mm² "
+                f"(no links: (400/d)^¼ ≥ 0.67)",
+                (f"Punching at 1.5d (cl 3.7.7): u = {u:.0f} mm, v = {vp:.2f} N/mm² ≤ vc = {vc:.2f} N/mm²"
+                 if not whole else "Punching: the critical perimeter at 1.5d lies outside the footing, no check needed"),
                 f"Column face (cl 3.7.7.2): v = N/(u₀d) = {vface:.2f} N/mm² ≤ {vmax:.2f} N/mm²",
             ]
             return pad
-        pad.calc.append(f"h = {h} mm: shear {v:.2f}, punching {vp:.2f} against vc = {vc:.2f} N/mm², column face "
-                        f"{vface:.2f} against {vmax:.2f}: not enough")
+        pad.calc.append(f"h = {h} mm: shear {max(vx, vy):.2f}, punching {vp:.2f} against vc = {vc:.2f} N/mm², column "
+                        f"face {vface:.2f} against {vmax:.2f}: not enough")
     pad.ok = False
-    pad.problems.append(f"The footing at {pad.ref} does not pass at {PAD_DEPTHS[-1]} mm deep with Y12 at 125: check the "
-                        "loads and the bearing pressure, or design it by hand (a deeper or reinforced-for-shear base).")
+    pad.problems.append(f"The footing at {pad.ref} does not pass at {PAD_DEPTHS[-1]} mm deep with Y16 at 125: check the "
+                        "loads and the bearing pressure, or design it by hand.")
     h = PAD_DEPTHS[-1]
-    pad.h, pad.d = h, h - c_ - 12
-    n = int((span - 12) // 125) + 1
-    pad.dia, pad.n, pad.spacing = 12, n, 125
+    pad.h, pad.d = h, h - c_ - 16
+    pad.dia, pad.n, pad.n_y, pad.spacing = 16, pad_bars(Ly, 125, c_), pad_bars(Lx, 125, c_), 125
     return pad
+
+
+def _floor50(v: float) -> int:
+    return int(math.floor(v / PAD_STEP + 1e-9) * PAD_STEP)
+
+
+def rectangular_pads(pads: list, basis) -> list:
+    """Pads that would crowd a neighbour along one axis only are narrowed towards it and lengthened the other way
+    (no longer than twice their width), where that leaves 300 mm between them: cheaper than a combined footing.
+    Returns the pads changed."""
+    q = basis.bearing
+    changed = []
+    for p in pads:
+        if p.shape not in ("square", "rectangular"):
+            continue
+        r = _rect(p)
+        lim = {"x": None, "y": None}
+        for o in pads:
+            if o is p or not _close(r, _rect(o)):
+                continue
+            ax = "x" if abs(o.x - p.x) >= abs(o.y - p.y) else "y"
+            room = (abs(o.x - p.x) if ax == "x" else abs(o.y - p.y)) - CLOSE
+            lim[ax] = room if lim[ax] is None else min(lim[ax], room)
+        if (lim["x"] is None) == (lim["y"] is None):
+            continue                                        # no neighbour, or crowded both ways: combined
+        ax = "x" if lim["x"] is not None else "y"
+        short = _floor50(lim[ax])
+        cmin = p.col[0] if ax == "x" else p.col[1]
+        if short < max(PAD_MIN, cmin + 2 * 150):
+            continue
+        long_ = max(short, _ceil50(1.1 * (p.gk + p.qk) / q * 1e6 / short))
+        if long_ > PAD_RATIO * short:
+            continue
+        size = (short, long_) if ax == "x" else (long_, short)
+        p.calc, p.ok, p.problems = [], True, []
+        design_pad(p, basis, size=size)
+        p.calc.insert(0, f"A square pad would come within {CLOSE:.0f} mm of its neighbour along {ax}: narrowed to "
+                         f"{short} mm that way and lengthened to {long_} mm the other (≤ {PAD_RATIO:g}:1)")
+        changed.append(p)
+    return changed
+
+
+# --- ground beams: straps and ties ------------------------------------------------------------------------------------------
+
+@dataclass
+class GroundBeam:
+    name: str
+    a: tuple                    # its ends on plan (column centres)
+    b: tuple
+    kind: str                   # "strap" (balances an eccentric pad) | "tie" (holds a cap on one or two piles)
+    width: int = GB_WIDTH
+    h: int = 0
+    d: float = 0.0
+    M: float = 0.0              # kNm, ultimate, hogging (tension at the top)
+    Ms: float = 0.0             # kNm, ultimate, sagging (tension at the bottom): a wall standing on it
+    V: float = 0.0              # kN, ultimate
+    wall: float = 0.0           # kN/m, service, a wall standing on it
+    top: tuple = ()             # (n, dia)
+    bottom: tuple = ()
+    links: tuple = ()           # (dia, spacing), R10 the office's link
+    calc: list = field(default_factory=list)
+    ok: bool = True
+    problems: list = field(default_factory=list)
+    type: str = ""
+
+    @property
+    def length(self) -> float:
+        return math.hypot(self.b[0] - self.a[0], self.b[1] - self.a[1])
+
+
+def _bars_for(As: float, width: float, cover: float) -> tuple:
+    """(n, dia): the fewest bars, 12 to 25 mm, that give As and fit in one layer of the width."""
+    for dia in (12, 16, 20, 25):
+        n = max(2, int(math.ceil(As / area(dia) - 1e-9)))
+        clear = (width - 2 * cover - 2 * 10 - n * dia) / max(n - 1, 1)
+        if clear >= max(dia, 25):
+            return n, dia
+    return max(2, int(math.ceil(As / area(25)))), 25
+
+
+def design_ground_beam(gb: GroundBeam, basis, reversible: bool = False) -> GroundBeam:
+    """A ground beam to BS 8110 cl 3.4: the hogging moment M in the top bars and the sagging moment Ms in the bottom
+    (both, the larger, when it can bend either way: a tie), 0.13% bh at least in each face; the shear with R10
+    links to Table 3.7 (at least the minimum, at no more than 0.75d)."""
+    fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
+    b = gb.width
+    vmax = min(0.8 * math.sqrt(fcu), 5.0)
+    asv = 2 * area(10)
+    if reversible:
+        gb.M = gb.Ms = max(gb.M, gb.Ms)
+    for h in GB_DEPTHS:
+        d = h - c_ - 10 - 8
+        ft, fb = flexure(gb.M, b, d, fcu, fy), flexure(gb.Ms, b, d, fcu, fy)
+        v = gb.V * 1e3 / (b * d)
+        if ft["doubly"] or fb["doubly"] or v > vmax:
+            continue
+        top = _bars_for(max(ft["As"], 0.0013 * b * h), b, c_)
+        bottom = _bars_for(max(fb["As"], 0.0013 * b * h), b, c_)
+        vc = vc_table38(min(top[0] * area(top[1]), bottom[0] * area(bottom[1])), b, d, fcu)
+        need = b * max(v - vc, 0.4) / (0.87 * basis.fyv)                # Asv/sv, Table 3.7 (R10 at fyv)
+        sv = int(min(0.75 * d, asv / need, 300) // 25 * 25)
+        gb.h, gb.d, gb.links, gb.top, gb.bottom = h, d, (10, sv), top, bottom
+        gb.calc += [f"{gb.width} × {h} mm, d = {d:.0f} mm: hogging {gb.M:.0f} kNm → {top[0]}Y{top[1]} top; sagging "
+                    f"{gb.Ms:.0f} kNm → {bottom[0]}Y{bottom[1]} bottom (0.13% bh at least, {0.0013 * b * h:.0f} mm²)",
+                    f"Shear V = {gb.V:.0f} kN, v = {v:.2f} ≤ {vmax:.2f} N/mm²; vc = {vc:.2f} N/mm² → R10 links at {sv} "
+                    f"(Table 3.7, ≤ 0.75d)"]
+        return gb
+    gb.ok = False
+    gb.problems.append(f"Ground beam {gb.name} does not pass at {GB_DEPTHS[-1]} mm deep: widen it or design it by hand.")
+    gb.h, gb.d, gb.links = GB_DEPTHS[-1], GB_DEPTHS[-1] - c_ - 18, (10, 150)
+    gb.top = gb.bottom = (4, 25)
+    return gb
+
+
+def strap_footings(pads: list, boundary: set, grid, basis, notes: list) -> list:
+    """Columns on a site boundary (grid lines the engineer names) cannot have a pad reaching past their outer face:
+    the pad is set flush with it and strapped to the next column in, the strap beam balancing the eccentricity. A
+    boundary column with no column to strap to gets an eccentric pad kept inside its middle third. Returns the
+    strap beams."""
+    if not boundary or not pads:
+        return []
+    q = basis.bearing
+    cx = sum(p.x for p in pads) / len(pads)
+    cy = sum(p.y for p in pads) / len(pads)
+    beams = []
+    for p in pads:
+        if not p.ij:
+            continue
+        i, j = p.ij
+        sides = []
+        if grid.v[i].label in boundary:
+            sides.append(("x", -1 if p.x < cx else 1))
+        if grid.h[j].label in boundary:
+            sides.append(("y", -1 if p.y < cy else 1))
+        if not sides:
+            continue
+        links = []
+        for ax, out in sides:
+            k = 0 if ax == "x" else 1
+            cands = [o for o in pads if o is not p and abs((o.y - p.y) if ax == "x" else (o.x - p.x)) < 50
+                     and ((o.x - p.x) if ax == "x" else (o.y - p.y)) * out < 0]
+            inner = min(cands, key=lambda o: abs(o.x - p.x) + abs(o.y - p.y)) if cands else None
+            links.append((ax, out, inner, abs((inner.x - p.x) if ax == "x" else (inner.y - p.y)) if inner else 0.0, k))
+        N = p.gk + p.qk
+        cb, ch = p.col
+        best = None
+        for Lx in range(PAD_MIN, 4050, PAD_STEP):
+            for Ly in range(PAD_MIN, 4050, PAD_STEP):
+                if max(Lx, Ly) > 2.5 * min(Lx, Ly) or (best and Lx * Ly >= best[0]):
+                    continue
+                ex = ey = 0.0
+                strapped = []
+                for ax, out, inner, l, _k in links:
+                    L, c = (Lx, cb) if ax == "x" else (Ly, ch)
+                    e = L / 2 - c / 2
+                    if ax == "x":
+                        ex = -out * e
+                    else:
+                        ey = -out * e
+                    if inner is not None:
+                        if e >= 0.5 * l:
+                            break
+                        strapped.append((ax, l, e))
+                else:
+                    A = Lx * Ly / 1e6
+                    if strapped and len(strapped) == len(links):
+                        ps = 1.1 * N * (1 + sum(e / (l - e) for _a, l, e in strapped)) / A
+                    else:
+                        kk = 6 * abs(ex) / Lx + 6 * abs(ey) / Ly
+                        if kk > 1:
+                            continue
+                        ps = 1.1 * N / A * (1 + kk)
+                    if ps <= q:
+                        best = (Lx * Ly, Lx, Ly, ex, ey, tuple(strapped))
+        if best is None:
+            p.ok = False
+            p.problems.append(f"{p.ref} is on the boundary with no column to strap to, and no eccentric pad up to 4 m "
+                              "keeps its pressure in the middle third: design it by hand (a combined or cantilever footing).")
+            continue
+        _a, Lx, Ly, ex, ey, strapped = best
+        if len(strapped) < len(links):
+            strapped = ()                                   # an eccentric pad with no strap at all
+        p.calc = []
+        design_pad(p, basis, size=(Lx, Ly), ecc=(ex, ey), strapped=strapped)
+        for ax, l, e in strapped:
+            inner = next(lk[2] for lk in links if lk[0] == ax)
+            nu_extra = p.nu * e / (l - e)
+            gb = GroundBeam(f"SB{len(beams) + 1}", (p.x, p.y), (inner.x, inner.y), "strap",
+                            width=max(GB_WIDTH, int(p.col[1] if ax == "x" else p.col[0])), M=p.nu * e / 1000, V=nu_extra)
+            gb.calc.append(f"Strap {p.ref}–{inner.ref}: the column load {p.nu:.0f} kN acts {e:.0f} mm off its pad's "
+                           f"centre; M = Nu·e = {gb.M:.0f} kNm (hogging, at the pad), V = Nu·e/(l − e) = {gb.V:.0f} kN "
+                           f"along the strap. Cast on 50 mm compressible board: it must not bear on the ground")
+            design_ground_beam(gb, basis)
+            inner.calc.append(f"Strap {gb.name} lifts {gb.V / 1.5:.0f} kN (service, about) off this footing: not "
+                              "counted, which is on the safe side")
+            beams.append(gb)
+    if beams:
+        notes.append("Columns on the site boundary stand on pads flush with their outer face, strapped to the next "
+                     "column in (strap footings).")
+    return beams
 
 
 # --- combined footings ------------------------------------------------------------------------------------------------------
@@ -276,9 +548,11 @@ def design_combined(cf: Combined, basis) -> Combined:
         if fb["doubly"] or ft["doubly"] or ftr["doubly"]:
             continue
         bottom = _mesh(max(fb["As"], 0.0013 * W * h) / (W / 1000))
-        top = _mesh(max(ft["As"], 0.0013 * W * h * (1 if m_top > 0 else 0.0)) / (W / 1000)) if m_top > 0 else ()
+        top = _mesh(max(ft["As"], 0.0013 * W * h) / (W / 1000)) if m_top > 0 else ()
         trans = _mesh(max(ftr["As"], 0.0013 * L * h) / (L / 1000))
-        vc = vc_table38(bottom[2] * W / 1000, W, d, fcu)
+        if bottom is None or trans is None or top is None:
+            continue
+        vc = vc_table38(bottom[2] * W / 1000, W, d, fcu, links=False)
         vmax_beam = 0.0
         for xi, _nu, c_len, _t in pos:
             for xs in (xi - c_len / 2 - d, xi + c_len / 2 + d):
@@ -329,32 +603,66 @@ class Strip:
     p_serv: float = 0.0
     calc: list = field(default_factory=list)
     type: str = ""
+    ok: bool = True
+    problems: list = field(default_factory=list)
 
     @property
     def length(self) -> float:
         return math.hypot(self.b[0] - self.a[0], self.b[1] - self.a[1])
 
 
+PLAIN_MAX = 450                       # a plain strip no deeper than this; wider strips are reinforced
+
+
 def design_strip(s: Strip, basis) -> Strip:
-    """A strip under a wall: the office's 675 × 225, wider if the soil needs it; bent across as a cantilever from
-    the wall's faces, with at least 0.13% bh each way (BS 8110 Table 3.25)."""
+    """A strip under a wall: the office's 675 × 225 in plain concrete, wider if the soil needs it (its own weight
+    counted at the depth it then needs). A plain strip keeps its projection beyond the wall no more than its depth
+    (the 45° spread of BS 8004), up to 450 mm deep; wider than that it is reinforced, bent across as a cantilever
+    from the wall's faces and checked for shear at d (BS 8110 cl 3.11.2–3.11.3), with 0.13% bh each way at least."""
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
-    sw = basis.concrete_density * STRIP_DEPTH / 1000 * STRIP_MIN / 1000
-    B = max(int(STRIP_MIN), _ceil50((s.load + sw) / q * 1000))
-    s.B, s.h = B, max(STRIP_DEPTH, _ceil50((B - WALL_THICK) / 2) if B > 900 else STRIP_DEPTH)
-    s.p_serv = round((s.load + basis.concrete_density * s.h / 1000 * B / 1000) / (B / 1000), 1)
-    n_u = 1.4 * s.load / (B / 1000)
-    a = (B - WALL_THICK) / 2
-    M = n_u * (a / 1000) ** 2 / 2
-    d = s.h - c_ - 12
-    f = flexure(M, 1000.0, d, fcu, fy)
-    tr = _mesh(max(f["As"], 0.0013 * 1000 * s.h), (10, 12), (300, 250, 200, 150))
-    n_long = max(3, int(math.ceil(0.0013 * B * s.h / area(12))))
+    rho = basis.concrete_density
+    B = int(STRIP_MIN)
+    while True:
+        proj = (B - WALL_THICK) / 2
+        plain = proj <= PLAIN_MAX
+        h = max(STRIP_DEPTH, int(math.ceil(proj / 25 - 1e-9)) * 25) if plain else STRIP_DEPTH
+        if not plain:                                    # reinforced: the depth bending and shear need
+            n_u = 1.4 * s.load / (B / 1000)
+            M = n_u * (proj / 1000) ** 2 / 2
+            for h in range(STRIP_DEPTH, 925, 25):
+                d = h - c_ - 12
+                f = flexure(M, 1000.0, d, fcu, fy)
+                if f["doubly"]:
+                    continue
+                tr = _mesh(max(f["As"], 0.0013 * 1000 * h), (10, 12, 16), (200, 175, 150, 125))
+                if tr is None:
+                    continue
+                v = n_u * max(proj - d, 0) / 1000 * 1e3 / (1000 * d)
+                if v <= vc_table38(tr[2], 1000.0, d, fcu, links=False):
+                    break
+        p = (s.load + rho * h / 1000 * B / 1000) / (B / 1000)
+        if p <= q or B >= 4000:
+            break
+        B += PAD_STEP
+    s.B, s.h = B, h
+    s.p_serv = round(p, 1)
+    s.calc.append(f"Wall {s.load:.1f} kN/m (service) and the strip's own weight → width {B} mm (the office's "
+                  f"{STRIP_MIN:.0f} at least), {h} mm deep: {s.p_serv:.0f} kN/m² {'≤' if p <= q else '>'} {q:g}")
+    if p > q:
+        s.ok = False
+        s.problems.append(f"Strip {s.name} would need to be wider than 4 m: the ground is too weak for strips.")
+    if plain:
+        s.trans, s.long = (), ()
+        s.calc.append(f"Plain concrete: it projects {proj:.0f} mm beyond the wall, no more than its {h} mm depth, so the "
+                      "load spreads at 45° and the strip is not in bending (BS 8004)")
+        return s
+    d = h - c_ - 12
+    n_long = max(3, int(math.ceil(0.0013 * B * h / area(12))))
     s.trans, s.long = tr[:2], (n_long, 12)
-    s.calc += [f"Wall {s.load:.1f} kN/m (service) → width {B} mm (the office's {STRIP_MIN:.0f} at least), "
-               f"{s.h} mm deep: {s.p_serv:.0f} kN/m² ≤ {q:g}",
-               f"Across, from the wall's face: M = {M:.2f} kNm/m → Y{tr[0]} at {tr[1]}; along, {n_long}Y12 (0.13% bh)"]
+    s.calc += [f"Reinforced: it projects {proj:.0f} mm beyond the wall. Across, from the wall's face: p = 1.4 × wall / B = "
+               f"{n_u:.0f} kN/m², M = {M:.2f} kNm/m, d = {d:.0f} mm → Y{tr[0]} at {tr[1]} bottom; shear at d "
+               f"{v:.2f} N/mm² ≤ vc; along, {n_long}Y12 (0.13% bh)"]
     return s
 
 
@@ -372,6 +680,9 @@ class Raft:
     top: tuple = ()             # each way: in the spans (tension at the top)
     p_serv: float = 0.0
     p_ult: float = 0.0
+    drop: int = 0               # the thickening under each column: its side on plan, mm (0: none)
+    drop_h: int = 0             # and the raft's depth there
+    drop_bars: tuple = ()       # (dia, spacing) each way, the extra bottom bars in it
     calc: list = field(default_factory=list)
     ok: bool = True
     problems: list = field(default_factory=list)
@@ -392,6 +703,8 @@ def design_raft(raft: Raft, pads: list, walls: float, spans: tuple, basis) -> Ra
     m = 0.086 * raft.p_ult * (l / 1000) ** 2                      # per m, the end span (Table 3.12)
     m_bot, m_top = 1.5 * m, 1.1 * m                               # column strips: 75% over half the width, 55%
     heavy = max(pads, key=lambda p: p.nu)
+    cb, ch = heavy.col
+    short = min(spans) if spans else l
     for h in RAFT_DEPTHS:
         raft.p_serv = round((Ns + basis.concrete_density * h / 1000 * A) / A, 1)
         d = h - c_ - 20
@@ -401,27 +714,64 @@ def design_raft(raft: Raft, pads: list, walls: float, spans: tuple, basis) -> Ra
             continue
         bottom = _mesh(max(fb["As"], 0.0013 * 1000 * h))
         top = _mesh(max(ft["As"], 0.0013 * 1000 * h))
-        vc = vc_table38(bottom[2], 1000.0, d, fcu)
-        cb, ch = heavy.col
+        if bottom is None or top is None:
+            continue
+        vc = vc_table38(bottom[2], 1000.0, d, fcu, links=False)
         crit = 3 * d
         u = 2 * (cb + ch) + 4 * crit
         Vp = heavy.nu - raft.p_ult * (cb + crit) * (ch + crit) / 1e6
         vp = Vp * 1e3 / (u * d)
         defl = l / d
         allowed = 26 * 0.9
-        if vp <= vc and defl <= allowed * 1.2:
-            raft.h, raft.d, raft.bottom, raft.top = h, d, bottom[:2], top[:2]
-            raft.calc += [
-                f"Raft {raft.x1 - raft.x0:.0f} × {raft.y1 - raft.y0:.0f} mm ({A:.1f} m²), {RAFT_EDGE:.0f} mm beyond the outer "
-                f"columns: service load {Ns:.0f} kN with its own weight → {raft.p_serv:.0f} kN/m² ≤ {basis.bearing:g}",
-                f"Net ultimate pressure p = ΣNu / A = {raft.p_ult:.1f} kN/m²; longest span l = {l:.0f} mm; "
-                f"Table 3.12: 0.086pl² = {m:.1f} kNm/m",
-                f"h = {h} mm, d = {d:.0f} mm. Under the columns, column strips 75% (×1.5 per m): {m_bot:.1f} kNm/m → "
-                f"Y{bottom[0]} at {bottom[1]} bottom each way; spans 55% (×1.1): {m_top:.1f} kNm/m → Y{top[0]} at {top[1]} top",
-                f"Punching at {heavy.ref} ({heavy.nu:.0f} kN) at 1.5d: v = {vp:.2f} ≤ vc = {vc:.2f} N/mm²; span/d = "
-                f"{defl:.1f} (26 × 0.9 = {allowed:.1f} basic, with the Table 3.10 factor)",
-            ]
-            return raft
+        if defl > allowed * 1.2:
+            continue
+        if vp > vc:
+            # thicken the raft under the columns (drops, cl 3.7.1.5: at least a third of the shorter span each way)
+            # before thickening all of it: punching at 1.5d inside the drop, and at 1.5d beyond the drop's edge
+            D = _ceil50(max(short / 3, max(cb, ch) + 2 * 1.5 * (h + 150)))
+            done = False
+            for hd in range(h + 150, h + 900, 50):
+                dd = hd - c_ - 20
+                fdb = flexure(m_bot, 1000.0, dd, fcu, fy)
+                db_ = _mesh(max(fdb["As"], 0.0013 * 1000 * hd))
+                if db_ is None or fdb["doubly"]:
+                    continue
+                vcd = vc_table38(db_[2], 1000.0, dd, fcu, links=False)
+                c1 = 3 * dd
+                if max(cb, ch) + c1 > D:
+                    D = _ceil50(max(cb, ch) + c1 + 100)
+                u1 = 2 * (cb + ch) + 4 * c1
+                v1 = (heavy.nu - raft.p_ult * (cb + c1) * (ch + c1) / 1e6) * 1e3 / (u1 * dd)
+                u2 = 4 * (D + 3 * d)
+                v2 = (heavy.nu - raft.p_ult * (D + 3 * d) ** 2 / 1e6) * 1e3 / (u2 * d)
+                vface = heavy.nu * 1e3 / (2 * (cb + ch) * dd)
+                if v1 <= vcd and v2 <= vc and vface <= min(0.8 * math.sqrt(fcu), 5.0):
+                    raft.drop, raft.drop_h, raft.drop_bars = D, hd, db_[:2]
+                    done = True
+                    break
+            if not done:
+                continue
+        raft.h, raft.d, raft.bottom, raft.top = h, d, bottom[:2], top[:2]
+        raft.calc += [
+            f"Raft {raft.x1 - raft.x0:.0f} × {raft.y1 - raft.y0:.0f} mm ({A:.1f} m²), {RAFT_EDGE:.0f} mm beyond the outer "
+            f"columns: service load {Ns:.0f} kN with its own weight → {raft.p_serv:.0f} kN/m² "
+            f"{'≤' if raft.p_serv <= basis.bearing else '>'} {basis.bearing:g}",
+            f"Net ultimate pressure p = ΣNu / A = {raft.p_ult:.1f} kN/m²; longest span l = {l:.0f} mm; "
+            f"Table 3.12: 0.086pl² = {m:.1f} kNm/m",
+            f"h = {h} mm, d = {d:.0f} mm. Under the columns, column strips 75% (×1.5 per m): {m_bot:.1f} kNm/m → "
+            f"Y{bottom[0]} at {bottom[1]} bottom each way; spans 55% (×1.1): {m_top:.1f} kNm/m → Y{top[0]} at {top[1]} top",
+            f"Punching at {heavy.ref} ({heavy.nu:.0f} kN) at 1.5d: v = {vp:.2f} ≤ vc = {vc:.2f} N/mm²; span/d = "
+            f"{defl:.1f} (26 × 0.9 = {allowed:.1f} basic, with the Table 3.10 factor)",
+        ]
+        if raft.drop:
+            raft.calc[-1] = raft.calc[-1].replace(f"v = {vp:.2f} ≤", f"v = {vp:.2f} >") + ", so:"
+            raft.calc.append(f"Punching at {heavy.ref} through {h} mm: v = {vp:.2f} > vc = {vc:.2f} N/mm². Rather than "
+                             f"thicken the whole raft, it is thickened to {raft.drop_h} mm under every column, "
+                             f"{raft.drop} mm square (at least a third of the {short:.0f} mm span, cl 3.7.1.5): punching "
+                             f"passes at 1.5d inside the thickening ({v1:.2f} ≤ {vcd:.2f}) and at 1.5d beyond its edge "
+                             f"({max(v2, 0):.2f} ≤ {vc:.2f} N/mm²); Y{raft.drop_bars[0]} at {raft.drop_bars[1]} each way at "
+                             "its bottom")
+        return raft
     raft.ok = False
     raft.problems.append("The raft does not pass at 1500 mm: thicken it under the columns (drops) or use piles.")
     raft.h, raft.d, raft.bottom, raft.top = 1500, 1500 - c_ - 20, (25, 125), (25, 125)
@@ -458,6 +808,15 @@ LAYOUTS = {                     # pile positions in units of the spacing, about 
     5: [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.0, 0.0)],
     6: [(-1.0, -0.5), (0.0, -0.5), (1.0, -0.5), (-1.0, 0.5), (0.0, 0.5), (1.0, 0.5)],
 }
+MAX_PILES = 25                  # beyond this, larger piles or a piled raft
+
+
+def _grid_layout(n: int) -> list:
+    """More than six piles: a rectangular grid at the spacing, as near square as it goes (7 → 3 × 3 less two corners
+    would be odd to set out, so the grid is filled: 7–9 → 3 × 3, 10–12 → 4 × 3, 13–16 → 4 × 4, ...)."""
+    nx = int(math.ceil(math.sqrt(n)))
+    ny = int(math.ceil(n / nx))
+    return [((i - (nx - 1) / 2), (j - (ny - 1) / 2)) for j in range(ny) for i in range(nx)]
 
 
 def design_cap(cap: PileCap, basis) -> PileCap:
@@ -472,14 +831,16 @@ def design_cap(cap: PileCap, basis) -> PileCap:
     N = sum(x.gk + x.qk for x in cap.pads)
     Nu = sum(x.nu for x in cap.pads)
     n = max(1, int(math.ceil(1.1 * N / P - 1e-9)))
-    cap.n = n
-    if n > 6:
+    if n > MAX_PILES:
         cap.ok = False
         cap.problems.append(f"{p_.ref} needs {n} piles of {P:g} kN: a group this big is better as larger piles or a "
                             "piled raft. Design it by hand.")
-        n = 6
+        n = MAX_PILES
     s = 3 * phi
-    xs = [(p_.x + ux * s, p_.y + uy * s) for ux, uy in LAYOUTS[n]]
+    layout = LAYOUTS.get(n) or _grid_layout(n)
+    n = len(layout)
+    cap.n = n
+    xs = [(p_.x + ux * s, p_.y + uy * s) for ux, uy in layout]
     cap.piles = xs
     half = phi / 2 + CAP_EDGE
     cap.x0, cap.x1 = min(x for x, _ in xs) - half, max(x for x, _ in xs) + half
@@ -495,6 +856,8 @@ def design_cap(cap: PileCap, basis) -> PileCap:
         cap.bars = _mesh(0.0013 * 1000 * h)[:2]
         cap.calc.append(f"One pile: the cap carries the column straight down; h = {h} mm with a nominal mesh "
                         f"Y{cap.bars[0]} at {cap.bars[1]} each way top and bottom (0.13% bh)")
+    elif n > 6:
+        _cap_by_bending(cap, Nu, basis)
     else:
         l = s                                                        # pile to pile
         for h in range(_ceil50(max(2 * phi + 100, 500)), 2050, 50):
@@ -508,8 +871,10 @@ def design_cap(cap: PileCap, basis) -> PileCap:
             As = T * 1e3 / (0.87 * basis.fy)
             width = (cap.y1 - cap.y0) if n == 2 else (cap.x1 - cap.x0)
             mesh = _mesh(max(As, 0.0013 * width * h) / (width / 1000))
+            if mesh is None:
+                continue
             av = max(l / 2 - cb / 2 - phi / 2 + phi / 5, 0.1 * d)
-            vc = vc_table38(mesh[2], 1000.0, d, fcu) * min(2 * d / av, 3.0)
+            vc = vc_table38(mesh[2], 1000.0, d, fcu, links=False) * min(2 * d / av, 3.0)
             V = Nu / 2 if n <= 4 else Nu * 0.6
             v = V * 1e3 / (width * d)
             vface = Nu * 1e3 / (2 * (cb + ch) * d)
@@ -527,9 +892,63 @@ def design_cap(cap: PileCap, basis) -> PileCap:
             cap.h, cap.d, cap.bars = 2000, 2000 - c_ - 25, (25, 125)
     if cap.ties:
         cap.calc.append("One or two piles cannot hold a column upright on their own: the cap is tied to its neighbours "
-                        "with ground beams (225 × 450, 2Y16 top and bottom, R10 at 200) both ways"
-                        + (" ." if n == 1 else " across its piles' line."))
+                        "with ground beams " + ("both ways." if n == 1 else "across its piles' line."))
     return cap
+
+
+def _cap_by_bending(cap: PileCap, Nu: float, basis) -> None:
+    """A large pile cap by bending theory (BS 8110 cl 3.11.4.1): each pile carries Nu/n; the moment at the column's
+    face each way is that of the piles beyond it; shear across the full width at each row of piles, the section 20%
+    of a pile's diameter inside its face, with vc enhanced by 2d/av (cl 3.11.4.3-3.11.4.4); the column face
+    (cl 3.11.4.5). Piles at 3φ need no punching check round the column."""
+    fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
+    phi = basis.pile_dia
+    p_ = cap.pads[0]
+    cb, ch = p_.col
+    Pu = Nu / cap.n
+    W = {"x": cap.y1 - cap.y0, "y": cap.x1 - cap.x0}            # the width that resists bending in each direction
+    face = {"x": cb / 2, "y": ch / 2}
+    off = {"x": [px - p_.x for px, _ in cap.piles], "y": [py - p_.y for _, py in cap.piles]}
+    M = {ax: max(sum(Pu * (abs(o) - face[ax]) / 1000 for o in off[ax] if o * sgn > face[ax]) for sgn in (-1, 1))
+         for ax in ("x", "y")}
+    vmax = min(0.8 * math.sqrt(fcu), 5.0)
+    for h in range(_ceil50(max(2 * phi + 100, 600)), 3050, 50):
+        d = h - c_ - 25
+        mesh, worst, ok = {}, 0.0, True
+        for ax in ("x", "y"):
+            f = flexure(M[ax], W[ax], d, fcu, fy)
+            if f["doubly"]:
+                ok = False
+                break
+            mesh[ax] = _mesh(max(f["As"], 0.0013 * W[ax] * h) / (W[ax] / 1000))
+            if mesh[ax] is None:
+                ok = False
+                break
+            vc = vc_table38(mesh[ax][2], 1000.0, d, fcu, links=False)
+            for sgn in (-1, 1):
+                rows = sorted({round(abs(o)) for o in off[ax] if o * sgn > face[ax]})
+                for r in rows:
+                    sec = r - phi / 2 + 0.2 * phi                     # 20% of φ inside the pile's face
+                    av = max(sec - face[ax], 0.0)
+                    V = Pu * sum(1 for o in off[ax] if o * sgn >= r - 1)
+                    enh = min(2 * d / av, 3.0) if av > 0 else 3.0
+                    v = V * 1e3 / (W[ax] * d)
+                    worst = max(worst, v / (vc * enh))
+                    if v > vc * enh or v > vmax:
+                        ok = False
+        vface = Nu * 1e3 / (2 * (cb + ch) * d)
+        if ok and vface <= vmax:
+            bars = max((mesh["x"], mesh["y"]), key=lambda m: m[2])
+            cap.h, cap.d, cap.bars = h, d, bars[:2]
+            cap.calc += [f"{cap.n} piles: bending theory (cl 3.11.4.1), each pile Nu/n = {Pu:.0f} kN; at the column faces "
+                         f"M = {M['x']:.0f} kNm along x, {M['y']:.0f} kNm along y",
+                         f"h = {h} mm, d = {d:.0f} mm → Y{bars[0]} at {bars[1]} each way, bottom",
+                         f"Shear at each row of piles (20%φ inside their faces), vc × 2d/av: worst {worst:.2f} of the "
+                         f"capacity; column face {vface:.2f} ≤ {vmax:.2f} N/mm²; piles at 3φ, no punching check"]
+            return
+    cap.ok = False
+    cap.problems.append(f"The {cap.n}-pile cap under {p_.ref} does not pass at 3000 mm deep: design it by hand.")
+    cap.h, cap.d, cap.bars = 3000, 3000 - c_ - 25, (25, 125)
 
 
 def pile_spec(basis) -> str:
@@ -555,6 +974,7 @@ class Foundations:
     covered: float = 0.0        # m², pads, combined footings and strips
     calc: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    beams: list = field(default_factory=list)       # ground beams: straps and ties
 
 
 def _columns(project, results, basis) -> list:
@@ -571,29 +991,37 @@ def _columns(project, results, basis) -> list:
         x, y = g.node(*n)
         dx, dy = col.get("offset") or (0, 0)                  # the footing sits centrally under the column
         out.append(Pad(r["ref"], x + dx, y + dy, sec, (bars["n"], bars["dia"]), abs((r["dead"] or {}).get("fy", 0)),
-                       abs((r["imposed"] or {}).get("fy", 0)), abs((r["uls"] or {}).get("fy", 0))))
+                       abs((r["imposed"] or {}).get("fy", 0)), abs((r["uls"] or {}).get("fy", 0)), ij=tuple(n)))
     return out
 
 
-def _type_pads(pads: list) -> None:
-    """One type per size: the deepest footing and the heaviest mat of the size, for all of them."""
+def _type_pads(pads: list, basis) -> None:
+    """The office's base types, BT1, BT2, ... smallest first: one type per size and shape (a rectangular pad turned
+    round is the same type), built with the deepest footing and the heaviest mat of the size."""
     by_size: dict = {}
     for p in pads:
-        by_size.setdefault(p.B, []).append(p)
-    for k, B in enumerate(sorted(by_size), start=1):
-        group = by_size[B]
-        gov = max(group, key=lambda q: (q.h, q.n * area(q.dia) / max(q.B, 1)))
+        key = (min(p.B, p.Ly) * max(p.B, p.Ly), min(p.B, p.Ly), max(p.B, p.Ly), p.shape in ("strap", "eccentric"),
+               round(abs(p.ex)), round(abs(p.ey)))
+        by_size.setdefault(key, []).append(p)
+    for k, key in enumerate(sorted(by_size), start=1):
+        group = by_size[key]
+        gov = max(group, key=lambda q: (q.h, area(q.dia) / q.spacing))
+        name = f"BT{k}"
         for q in group:
-            if (q.h, q.dia, q.n, q.spacing) != (gov.h, gov.dia, gov.n, gov.spacing):
-                q.calc.append(f"Built as type F{k}, with the {gov.ref} footing's depth and bars ({gov.h} mm, "
-                              f"{gov.n}Y{gov.dia} at {gov.spacing}), the heaviest of its size.")
-            q.h, q.d, q.dia, q.n, q.spacing = gov.h, gov.d, gov.dia, gov.n, gov.spacing
-            q.type = f"F{k}"
+            if (q.h, q.dia, q.spacing) != (gov.h, gov.dia, gov.spacing):
+                q.calc.append(f"Built as base type {name}, with the {gov.ref} footing's depth and bars ({gov.h} mm, "
+                              f"Y{gov.dia} at {gov.spacing}), the heaviest of its size.")
+            q.h, q.d, q.dia, q.spacing = gov.h, gov.d, gov.dia, gov.spacing
+            q.n = pad_bars(q.Ly, q.spacing, basis.cover_foundation)
+            q.n_y = pad_bars(q.B, q.spacing, basis.cover_foundation)
+            q.type = name
             q.on = q.type
 
 
 def _rect(p) -> tuple:
-    return (p.x - p.B / 2, p.y - p.B / 2, p.x + p.B / 2, p.y + p.B / 2)
+    """A pad's plan rectangle (x0, y0, x1, y1)."""
+    Ly = p.Ly or p.B
+    return (p.cx - p.B / 2, p.cy - Ly / 2, p.cx + p.B / 2, p.cy + Ly / 2)
 
 
 def _close(a: tuple, b: tuple) -> bool:
@@ -602,35 +1030,59 @@ def _close(a: tuple, b: tuple) -> bool:
     return gx < CLOSE and gy < CLOSE
 
 
+def _beam_line(g, key: str):
+    """A grid beam's key ("A/1~A/2") as (axis, position, lo, hi) along its grid line, else None."""
+    try:
+        a, b = (g.parse(r) for r in key.split("~"))
+    except ValueError:
+        return None
+    if a is None or b is None:
+        return None
+    if a[0] == b[0]:
+        return ("y", g.v[a[0]].pos, min(g.h[a[1]].pos, g.h[b[1]].pos), max(g.h[a[1]].pos, g.h[b[1]].pos))
+    if a[1] == b[1]:
+        return ("x", g.h[a[1]].pos, min(g.v[a[0]].pos, g.v[b[0]].pos), max(g.v[a[0]].pos, g.v[b[0]].pos))
+    return None
+
+
+def wall_beams(project) -> list:
+    """The first-floor beams on the grid, each with whether a wall stands under it (the office's rule: a wall under
+    every first-floor beam unless the engineer says there is none)."""
+    if not project.levels or project.grid is None:
+        return []
+    skip = set((getattr(project, "decisions", None) or {}).get("no_wall") or [])
+    out = []
+    for key in project.levels[0].ga.beams:
+        if _beam_line(project.grid, key) is not None:
+            out.append({"key": key, "wall": key not in skip})
+    return out
+
+
 def _wall_lines(project, results, basis, notes: list) -> list:
-    """The ground-floor walls a strip goes under: (axis, position, lo, hi) along the grid. From the ground floor
-    plan's walls on the grid lines; on a GA drawing (no walls drawn), under the first floor's beams, where the walls
-    of a framed building stand."""
+    """The ground-floor walls a strip goes under: (axis, position, lo, hi) along the grid. The office's rule: a wall
+    under every first-floor beam, unless the engineer marks the beam "no wall"; in architecture mode the ground floor
+    plan's walls on the grid lines as well."""
     g = project.grid
     lines = []
     if not project.levels:
         return lines
     lv0 = project.levels[0]
-    if project.mode == "ga":
-        for key in lv0.ga.beams:
-            a, b = (g.parse(r) for r in key.split("~"))
-            if a is None or b is None:
-                continue
-            if a[0] == b[0]:
-                lines.append(("y", g.v[a[0]].pos, min(g.h[a[1]].pos, g.h[b[1]].pos), max(g.h[a[1]].pos, g.h[b[1]].pos)))
-            else:
-                lines.append(("x", g.h[a[1]].pos, min(g.v[a[0]].pos, g.v[b[0]].pos), max(g.v[a[0]].pos, g.v[b[0]].pos)))
-        if lines:
-            notes.append("No ground floor plan: the ground-floor walls are taken under the first floor's beams, and a strip "
-                         "footing under each. Remove the strips where there is no wall.")
-        return lines
-    f = project.facts(lv0.plan)
-    for (i, j), cov in f.wall_v.items():
-        if cov >= 0.5 and j + 1 < len(g.h):
-            lines.append(("y", g.v[i].pos, g.h[j].pos, g.h[j + 1].pos))
-    for (i, j), cov in f.wall_h.items():
-        if cov >= 0.5 and i + 1 < len(g.v):
-            lines.append(("x", g.h[j].pos, g.v[i].pos, g.v[i + 1].pos))
+    for wb in wall_beams(project):
+        if wb["wall"]:
+            lines.append(_beam_line(g, wb["key"]))
+    skipped = len((getattr(project, "decisions", None) or {}).get("no_wall") or [])
+    if lines:
+        notes.append("A wall is taken under every first-floor beam, with a strip footing under it"
+                     + (f" ({skipped} beam{'s' if skipped != 1 else ''} marked with no wall)." if skipped else
+                        ": mark the beams with no wall under them on the Design step."))
+    if project.mode != "ga":
+        f = project.facts(lv0.plan)
+        for (i, j), cov in f.wall_v.items():
+            if cov >= 0.5 and j + 1 < len(g.h):
+                lines.append(("y", g.v[i].pos, g.h[j].pos, g.h[j + 1].pos))
+        for (i, j), cov in f.wall_h.items():
+            if cov >= 0.5 and i + 1 < len(g.v):
+                lines.append(("x", g.h[j].pos, g.v[i].pos, g.v[i + 1].pos))
     return lines
 
 
@@ -702,18 +1154,9 @@ def _footprint(project, pads) -> float:
     return total
 
 
-def design_foundations(project, results, basis, system: Optional[str] = None) -> Foundations:
-    """The foundation, in the office's order: pads and strips (combined footings where pads crowd), a raft where the
-    footings would cover more than half the footprint, piles where the raft overstresses the ground."""
-    pads = _columns(project, results, basis)
-    fd = Foundations(pads=pads)
-    if not pads:
-        return fd
-    choice = system or (getattr(project, "decisions", None) or {}).get("foundation_system", "auto")
-    fd.chosen_by = "engineer" if choice in ("pads", "raft", "piles") else "auto"
-    for p in pads:
-        design_pad(p, basis)
-    # 1. pads, combined where they crowd one another (again, as a combined footing may reach the next pad)
+def _combine(pads: list, basis) -> tuple:
+    """Pads that still crowd one another (after the rectangular pads) share a combined footing; again until none do,
+    as a combined footing may reach the next pad. Returns (singles, combined)."""
     combined: list = []
     singles = list(pads)
     for _round in range(6):
@@ -739,19 +1182,123 @@ def design_foundations(project, results, basis, system: Optional[str] = None) ->
         rects_now = [_rect(p) for p in singles] + [(c.x0, c.y0, c.x1, c.y1) for c in combined]
         if not any(_close(rects_now[i], rects_now[j]) for i in range(len(rects_now)) for j in range(i + 1, len(rects_now))):
             break
-    _type_pads(singles)
+    return singles, combined
+
+
+def _along(gb) -> tuple:
+    """A ground beam's (axis, position, lo, hi) on plan."""
+    if abs(gb.a[1] - gb.b[1]) < 1:
+        return ("x", gb.a[1]) + tuple(sorted((gb.a[0], gb.b[0])))
+    return ("y", gb.a[0]) + tuple(sorted((gb.a[1], gb.b[1])))
+
+
+def _strap_walls(straps: list, lines: list, basis) -> None:
+    """A wall along a strap's line stands on the strap (no strip under it there): the strap carries it as a beam
+    between the footings, sagging in the span; designed again with it."""
+    h_wall = basis.height(0) + basis.foundation_depth - 0.45
+    w = basis.wall_load * h_wall
+    for gb in straps:
+        ax, pos, lo, hi = _along(gb)
+        if not any(l_ and l_[0] == ax and abs(l_[1] - pos) < 1 and l_[2] < hi - 1 and l_[3] > lo + 1 for l_ in lines):
+            continue
+        L = (hi - lo) / 1000
+        gb.wall = round(w, 1)
+        gb.Ms = 1.4 * w * L * L / 8
+        gb.V += 1.4 * w * L / 2
+        gb.calc.append(f"The wall on it ({w:.1f} kN/m): sagging 1.4wl²/8 = {gb.Ms:.0f} kNm, shear 1.4wl/2 added")
+        design_ground_beam(gb, basis)
+
+
+def _tie_beams(caps: list, basis) -> list:
+    """Ground beams tying each cap on one or two piles to its nearest neighbour on the grid, both ways (across the
+    pile line for two piles): each designed for the moment of its pile out of position, either way, with its own
+    weight."""
+    beams, drawn = [], set()
+    rho = basis.concrete_density
+    for c in caps:
+        if not c.ties:
+            continue
+        cx, cy = c.pads[0].x, c.pads[0].y
+        axes = ("x", "y") if c.n == 1 else (("y",) if abs(c.piles[0][1] - c.piles[1][1]) < 1 else ("x",))
+        for axis in axes:
+            others = [o for o in caps if o is not c and abs((o.pads[0].y - cy) if axis == "x" else (o.pads[0].x - cx)) < 50]
+            if not others:
+                continue
+            o = min(others, key=lambda q: abs(q.pads[0].x - cx) + abs(q.pads[0].y - cy))
+            key = tuple(sorted((id(c), id(o))))
+            if key in drawn:
+                continue
+            drawn.add(key)
+            L = math.hypot(o.pads[0].x - cx, o.pads[0].y - cy) / 1000
+            M0 = max(c.pads[0].nu, o.pads[0].nu) * PILE_TOLERANCE / 1000
+            sw = 1.4 * rho * GB_WIDTH / 1000 * 0.45
+            gb = GroundBeam(f"GB{len(beams) + 1}", (cx, cy), (o.pads[0].x, o.pads[0].y), "tie",
+                            M=M0 + sw * L * L / 8, V=M0 / L + sw * L / 2)
+            gb.calc.append(f"Tie {c.pads[0].ref}–{o.pads[0].ref} ({L:.2f} m): a pile {PILE_TOLERANCE:.0f} mm out of position "
+                           f"puts Nu × {PILE_TOLERANCE:.0f} mm = {M0:.0f} kNm on it, either way; with its own weight "
+                           f"M = {gb.M:.0f} kNm, V = {gb.V:.0f} kN")
+            design_ground_beam(gb, basis, reversible=True)
+            beams.append(gb)
+    return beams
+
+
+def _type_beams(beams: list) -> None:
+    """Ground beams of the same section and bars are one type: SB1, SB2 (straps), GB1, GB2 (ties)."""
+    types: dict = {}
+    for b in beams:
+        types.setdefault((b.kind, b.width, b.h, b.top, b.bottom, b.links), []).append(b)
+    count = {"strap": 0, "tie": 0}
+    for key in sorted(types, key=lambda t: (t[0], t[2], str(t[3]))):
+        count[key[0]] += 1
+        for b in types[key]:
+            b.type = f"{'SB' if key[0] == 'strap' else 'GB'}{count[key[0]]}"
+
+
+def design_foundations(project, results, basis, system: Optional[str] = None) -> Foundations:
+    """The foundation, in the office's order: square pads and strips; rectangular pads where a square would crowd a
+    neighbour one way; combined footings where pads still crowd; strap footings on the site boundary; a raft where
+    the footings would cover more than half the footprint (thickened under the columns where punching needs it);
+    piles where the raft overstresses the ground."""
+    pads = _columns(project, results, basis)
+    fd = Foundations(pads=pads)
+    if not pads:
+        return fd
+    decisions = getattr(project, "decisions", None) or {}
+    choice = system or decisions.get("foundation_system", "auto")
+    fd.chosen_by = "engineer" if choice in ("pads", "raft", "piles") else "auto"
+    for p in pads:
+        design_pad(p, basis)
+    # 1. pads: strap footings on the boundary, rectangular pads where a square crowds one neighbour, then combined
+    boundary = set(decisions.get("foundation_boundary") or [])
+    straps = strap_footings(pads, boundary, project.grid, basis, fd.notes)
+    fixed = [p for p in pads if p.shape in ("strap", "eccentric")]
+    free = [p for p in pads if p not in fixed]
+    rectangular_pads(free, basis)
+    singles, combined = _combine(free, basis)
+    singles = fixed + singles
+    _type_pads(singles, basis)
     for cf in combined:
         for p in cf.pads:
             p.kind, p.on, p.type, p.h = "combined", cf.name, cf.name, cf.h
     footings = [_rect(p) for p in singles] + [(c.x0, c.y0, c.x1, c.y1) for c in combined]
+    lines = _wall_lines(project, results, basis, [])
+    _strap_walls(straps, lines, basis)
+    for gb in straps:                                       # a wall on a strap needs no strip under it
+        ax, pos, lo, hi = _along(gb)
+        footings.append((lo, pos - 1, hi, pos + 1) if ax == "x" else (pos - 1, lo, pos + 1, hi))
     strips = _strips(project, results, basis, footings, fd.notes)
     fd.footprint = _footprint(project, pads)
     # the columns' footings decide it: the strips under the walls are wanted under a raft's walls anyway
-    fd.covered = (sum(p.B ** 2 for p in singles) + sum(c.Lx * c.Ly for c in combined)) / 1e6
+    fd.covered = (sum(p.B * (p.Ly or p.B) for p in singles) + sum(c.Lx * c.Ly for c in combined)) / 1e6
     ratio = fd.covered / fd.footprint if fd.footprint else 0.0
-    fd.calc.append(f"Pads and strips: {len(singles)} pad{'s' if len(singles) != 1 else ''}, {len(combined)} combined "
-                   f"footing{'s' if len(combined) != 1 else ''}, {len(strips)} strip{'s' if len(strips) != 1 else ''}; the "
-                   f"columns' footings cover {fd.covered:.1f} m² of the {fd.footprint:.1f} m² footprint ({ratio:.0%})")
+    n_rect = len([p for p in singles if p.shape == "rectangular"])
+    kinds = [f"{len(singles)} pad{'s' if len(singles) != 1 else ''}" + (f" ({n_rect} rectangular)" if n_rect else ""),
+             f"{len(combined)} combined footing{'s' if len(combined) != 1 else ''}"]
+    if straps:
+        kinds.append(f"{len(straps)} strap beam{'s' if len(straps) != 1 else ''}")
+    kinds.append(f"{len(strips)} strip{'s' if len(strips) != 1 else ''}")
+    fd.calc.append(f"Pads and strips: {', '.join(kinds)}; the columns' footings cover {fd.covered:.1f} m² of the "
+                   f"{fd.footprint:.1f} m² footprint ({ratio:.0%})")
     system_ = "pads"
     if choice == "auto":
         if ratio > RAFT_RATIO:
@@ -780,11 +1327,12 @@ def design_foundations(project, results, basis, system: Optional[str] = None) ->
                                      f"{basis.bearing:g} kN/m²: piles are needed.")
     fd.system = system_
     if system_ == "pads":
-        fd.combined, fd.strips = combined, strips
+        fd.combined, fd.strips, fd.beams = combined, strips, straps
     elif system_ == "raft":
         fd.raft = raft
         for p in pads:
-            p.kind, p.on, p.type, p.h, p.B = "raft", "RAFT", "RAFT", raft.h, max(p.B, 1000)
+            p.kind, p.on, p.type, p.h = "raft", "RAFT", "RAFT", raft.drop_h or raft.h
+            p.B, p.Ly, p.ex, p.ey, p.shape = max(p.B, 1000), max(p.Ly, 1000), 0.0, 0.0, "square"
     else:
         caps = []
         for p in pads:
@@ -796,22 +1344,21 @@ def design_foundations(project, results, basis, system: Optional[str] = None) ->
             for cp in types[key]:
                 cp.type = f"PC{k}"
                 for p in cp.pads:
-                    p.kind, p.on, p.type, p.h = "pile cap", cp.type, cp.type, cp.h
+                    p.kind, p.on, p.type, p.h, p.ex, p.ey = "pile cap", cp.type, cp.type, cp.h, 0.0, 0.0
         fd.caps = caps
+        fd.beams = _tie_beams(caps, basis)
         fd.notes.append("Piles: " + pile_spec(basis) + ".")
-        if any(c.ties for c in caps):
+        if fd.beams:
             fd.notes.append("Caps on one or two piles are tied with ground beams to their neighbours.")
+    _type_beams(fd.beams)
     fd.calc.insert(0, f"System: {'chosen by the engineer' if fd.chosen_by == 'engineer' else 'chosen by Studio'}: "
-                      + {"pads": "pads and strip footings" + (", with combined footings" if fd.combined else ""),
-                         "raft": "a raft", "piles": "piles with pile caps"}[system_])
-    for p in pads:
-        fd.notes += p.problems
-    for c in fd.combined:
-        fd.notes += c.problems
-    if fd.raft:
-        fd.notes += fd.raft.problems
-    for c in fd.caps:
-        fd.notes += c.problems
+                      + {"pads": "pads and strip footings" + (", with combined footings" if fd.combined else "")
+                         + (", strap footings on the boundary" if fd.beams else ""),
+                         "raft": "a raft" + (", thickened under the columns" if raft is not None and raft.drop else ""),
+                         "piles": "piles with pile caps"}[system_])
+    for group in (pads, fd.combined, fd.strips, fd.beams, fd.caps, [fd.raft] if fd.raft else []):
+        for x in group:
+            fd.notes += x.problems
     return fd
 
 

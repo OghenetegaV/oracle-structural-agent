@@ -1,24 +1,34 @@
 """Oracle Studio — Foundation Details
 
 Purpose:
-    Draws the foundation drawing from the foundation design (oracle.studio.detailing.foundation_design): the layout
-    of every footing on the grid (pads, combined footings, the strip footings under the walls, a raft, or pile caps
-    with their piles and any ground beams), a plan and section of each type with its bars and the column starters,
-    a schedule of the footings and the bar bending schedule. The rules are those of the foundation-detailing skill
-    (oracle/studio/skills/foundation-detailing/SKILL.md).
+    Draws the foundation drawing from the foundation design (oracle.studio.detailing.foundation_design), set out as
+    the office's own foundation drawing (sample_details_dwg/pad-with-strip-foundation-drawing-including-sections-and-
+    BBS.dwg):
+      - "FOUNDATION DETAILS" across the top, and the FOUNDATION LAYOUT: the grid with bubbles and bay dimensions all
+        round, every pad with its base type ("BT1") and its size dimensioned, the columns with their marks, the
+        strips under the walls with the walls on them, the BRC mesh of the ground floor slab in each bay, the
+        section marks; and, as the design needs them, combined footings, strap and ground beams, the raft (with its
+        thickenings under the columns) or the pile caps with their piles;
+      - SECTION A-A (B-B, ...) through each strip type: the strip on its blinding, the blockwall to the ground
+        floor, the slab on its hardcore with its BRC mesh, the levels;
+      - each base type in plan (one bar each way drawn, with its distribution line, "6Y10-01-200B") and in section
+        under it (the U-bars, the bars cut, the column stub with its starter, "see column details for starter
+        bars"), titled "BASE TYPE 1, / 6 No thus";
+      - combined footings, strap and ground beams, the raft and the pile caps in the same manner;
+      - the "PAD FOOTINGS QUANTITY" table: NO, SIZE, QUA, LENGTH (mm), TOTAL (m), FORM, then the length and weight of
+        each size and the total weight.
 
 Role in Oracle:
     One of Studio's detail drawings; the footing under each column (its depth) also sets the column starters.
 
 Dependencies:
-    oracle.studio.detailing.foundation_design, rules, sheet, bbs.
+    oracle.studio.detailing.foundation_design, rules, sheet, style, bbs.
 
 Consumers:
     oracle.studio.detailing.run, column, tests.
 
 Status:
-    Oracle Studio (detailing). The office's own foundation drawing is to come: until then the drawing follows the
-    shared conventions of Studio's detail drawings.
+    Oracle Studio (detailing).
 """
 
 from __future__ import annotations
@@ -27,14 +37,26 @@ import math
 
 from ezdxf.enums import TextEntityAlignment
 
-from .bbs import draw_schedule, write_csv
-from .foundation_design import (Combined, Foundations, Pad, PileCap, Raft, Strip, design_foundations,  # noqa: F401
-                                design_pad, pile_spec)
-from .rules import Register, callout, lap, up25
+from .bbs import write_csv
+from .foundation_design import (Combined, Foundations, GroundBeam, Pad, PileCap, Raft, Strip,  # noqa: F401
+                                design_foundations, design_pad, pile_spec)
+from .rules import Register, anchorage, lapped_lengths, up25
 from .sheet import PAPER, Drawing, general_notes
+from .style import SIZE, UNIT_WEIGHT
 
 KICKER = 50
 BLINDING = 50
+SLAB = 150                       # the ground floor slab, on its hardcore (the office's section A-A)
+HARDCORE = 150
+MESH = "A142"                    # its BRC mesh
+STUB = 450                       # the column stub drawn on a footing section
+DETAIL_SCALE = 25
+
+# model sizes (mm) of the text in the details at 1:25, from the office's sample
+LABEL = 62.0                     # bar labels "6Y10-01-200B"
+NOTE = 70.0                      # notes "see column details for starter bars"
+TITLE = 100.0                    # "BASE TYPE 1,"
+DIMTXT = 2.0                     # printed
 
 
 def design_all_pads(project, results, basis) -> list:
@@ -42,51 +64,70 @@ def design_all_pads(project, results, basis) -> list:
     return design_foundations(project, results, basis).pads
 
 
+def label(n: int, bar, s: int, face: str = "B") -> str:
+    """The office's foundation bar label: number, Y and size, mark, spacing, face: "6Y10-01-200B"."""
+    return f"{n}Y{bar.dia}-{bar.mark}-{s}{face}" if s else f"{n}Y{bar.dia}-{bar.mark}{face}"
+
+
 def detail_foundations(project, results, basis, out_dir, pads=None, number: str = "S-101", fd=None) -> dict:
     fd = fd if fd is not None else design_foundations(project, results, basis)
     pads = fd.pads
     sys_notes = {
-        "pads": "Pad footings under the columns and strip footings under the ground-floor walls"
-                + (", with combined footings where pads would crowd one another" if fd.combined else "") + ".",
-        "raft": "A raft under the whole building, designed as an inverted flat slab (BS 8110 cl 3.7).",
+        "pads": "Pad footings under the columns and plain concrete strip footings under the ground-floor walls"
+                + (", with combined footings where pads would crowd one another" if fd.combined else "")
+                + (", strap footings on the site boundary" if any(b.kind == "strap" for b in fd.beams) else "") + ".",
+        "raft": "A raft under the whole building, designed as an inverted flat slab (BS 8110 cl 3.7)"
+                + (", thickened under the columns" if fd.raft is not None and fd.raft.drop else "") + ".",
         "piles": "Piles with pile caps (BS 8110 cl 3.11.4). " + pile_spec(basis) + ".",
     }
-    dwg = Drawing("Foundation layout and details", project.sheet.source.stem, number, info=getattr(project, "info", None), scale=50, notes=general_notes(basis, [
-        sys_notes[fd.system],
-        f"Footings designed for the STAAD.Pro support reactions and an allowable bearing pressure of {basis.bearing:g} kN/m²; "
-        "the engineer is to confirm the bearing pressure on site before concreting.",
-        f"Top of footings {basis.foundation_depth:.3f} m below the ground floor. 50 mm C15 blinding under all footings.",
-        f"Column starters: {KICKER} mm kicker, laps to BS 8110 Table 3.27 above the kicker; three links in the footing. "
-        "The starters and their links are scheduled on the column details (S-301).",
-        "Footing details at 1:25.",
-    ]))
+    dwg = Drawing("Foundation layout and details", project.sheet.source.stem, number, info=getattr(project, "info", None),
+                  scale=100, notes=general_notes(basis, [
+                      sys_notes[fd.system],
+                      f"Footings designed for the STAAD.Pro support reactions and an allowable bearing pressure of "
+                      f"{basis.bearing:g} kN/m²; the engineer is to confirm the bearing pressure on site before concreting.",
+                      f"Top of footings {basis.foundation_depth:.3f} m below the ground floor. {BLINDING} mm C15 blinding "
+                      "under all footings.",
+                      f"Ground floor slab {SLAB} mm thick with BRC mesh type {MESH}, on {HARDCORE} mm hardcore on well "
+                      "compacted earth filling.",
+                      "Column starters: see the column details (S-301) for the starter bars and their links.",
+                      "Bar labels: number, Y (high yield) and size, mark, spacing, face (B bottom, T top): 6Y10-01-200B.",
+                  ]), scale_text=f"AS NOTED AT A1 (DETAILS 1:{DETAIL_SCALE})")
     reg = Register()
-    _layout(dwg, project, fd)
+    try:
+        from .column import column_types
+        ctypes = column_types(project, results)
+    except Exception:                                   # noqa: BLE001 - the marks are a nicety
+        ctypes = {}
+    sections = _strip_sections(fd)
+    _layout(dwg, project, fd, ctypes, sections)
+    dwg.use_scale(DETAIL_SCALE)
+    for letter, group in sections:
+        _section_strip(dwg, project, letter, group, reg, basis)
     if fd.system == "pads":
         types: dict = {}
         for p in pads:
             if p.kind == "pad":
                 types.setdefault(p.type, []).append(p)
-        for t in sorted(types, key=lambda s: int(s[1:])):
-            _type_detail(dwg, t, types[t], reg, basis)
+        for t in sorted(types, key=lambda s: int(s[2:])):
+            _base_type(dwg, t, types[t], reg, basis)
         for cf in fd.combined:
             _combined_detail(dwg, cf, reg, basis)
-        stypes: dict = {}
-        for s in fd.strips:
-            stypes.setdefault(s.type, []).append(s)
-        for t in sorted(stypes, key=lambda s: int(s[2:])):
-            _strip_detail(dwg, t, stypes[t], reg, basis)
     elif fd.system == "raft":
         _raft_detail(dwg, fd.raft, pads, reg, basis)
     else:
-        ctypes: dict = {}
+        ctypes_: dict = {}
         for c in fd.caps:
-            ctypes.setdefault(c.type, []).append(c)
-        for t in sorted(ctypes, key=lambda s: int(s[2:])):
-            _cap_detail(dwg, t, ctypes[t], reg, basis)
-    dwg.break_row()
-    _type_schedule(dwg, fd)
-    draw_schedule(dwg, reg)
+            ctypes_.setdefault(c.type, []).append(c)
+        for t in sorted(ctypes_, key=lambda s: int(s[2:])):
+            _cap_detail(dwg, t, ctypes_[t], reg, basis)
+    btypes: dict = {}
+    for b in fd.beams:
+        btypes.setdefault(b.type, []).append(b)
+    for t in sorted(btypes):
+        _beam_detail(dwg, t, btypes[t], reg, basis)
+    title = {"pads": "PAD FOOTINGS QUANTITY", "raft": "RAFT QUANTITY", "piles": "PILE CAPS QUANTITY"}[fd.system]
+    if reg.bars:
+        quantity_table(dwg, reg, title)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{number} Foundation details.dxf"
     dwg.finish(path)
@@ -94,449 +135,737 @@ def detail_foundations(project, results, basis, out_dir, pads=None, number: str 
     notes = list(dict.fromkeys(fd.notes))
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(reg.bars), "mass": reg.total_mass(), "notes": notes,
             "system": fd.system,
-            "pads": [{"ref": p.ref, "type": p.type, "kind": p.kind, "B": p.B, "h": p.h, "bars": f"{p.n}Y{p.dia}-{p.spacing}",
-                      "gk": round(p.gk), "qk": round(p.qk), "nu": round(p.nu), "p_serv": p.p_serv, "ok": p.ok, "calc": p.calc,
-                      "problems": p.problems} for p in pads]}
+            "pads": [{"ref": p.ref, "type": p.type, "kind": p.kind, "B": p.B, "Ly": p.Ly or p.B, "h": p.h,
+                      "bars": f"Y{p.dia}-{p.spacing}", "gk": round(p.gk), "qk": round(p.qk), "nu": round(p.nu),
+                      "p_serv": p.p_serv, "ok": p.ok, "calc": p.calc, "problems": p.problems} for p in pads]}
+
+
+# --- small helpers ----------------------------------------------------------------------------------------------------------
+
+def _t(v, text, x, y, h_model, align=TextEntityAlignment.BOTTOM_LEFT, layer="Concrete", style="NOTE", rot=0.0, colour=None):
+    """Text sized as the office's model text (mm) whatever the sheet's scale."""
+    v.text(text, x, y, h_model / v.d.scale, align, layer, rot=rot, style=style, colour=colour)
+
+
+def _arrow(v, tip, ux, uy, size, layer="text"):
+    """An open arrowhead at `tip` pointing along (ux, uy)."""
+    bx, by = tip[0] - ux * size, tip[1] - uy * size
+    w = size * 0.35
+    v.line(tip, (bx - uy * w, by + ux * w), layer)
+    v.line(tip, (bx + uy * w, by - ux * w), layer)
+
+
+def _span_line(v, a, b, cross, colour_mark=6):
+    """The distribution of a set of bars: a line from the first bar to the last, with arrows and stops at its ends,
+    and a circle where it crosses the bar drawn."""
+    L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    v.line(a, b, "text")
+    k = v.d.scale
+    for tip, sgn in ((a, -1), (b, 1)):
+        _arrow(v, tip, ux * sgn, uy * sgn, 1.0 * k)
+        v.line((tip[0] - uy * 0.9 * k, tip[1] + ux * 0.9 * k), (tip[0] + uy * 0.9 * k, tip[1] - ux * 0.9 * k), "text")
+    v.d.msp.add_circle(v.p(*cross), 0.35 * k, dxfattribs={"layer": "Rebar Label", "color": colour_mark})
+
+
+def _break(v, x, y, w):
+    """The break line across a column stub, with its flats either side."""
+    k = v.d.scale
+    v.pline([(x - w / 2 - 1.2 * k, y), (x - 0.5 * k, y), (x - 0.2 * k, y + 0.8 * k), (x + 0.2 * k, y - 0.8 * k),
+             (x + 0.5 * k, y), (x + w / 2 + 1.2 * k, y)], "Break Line")
+
+
+def _level(v, x, y, value, word=None):
+    """A level as the office marks it on the foundation sections: an open green triangle on the level, a line, the
+    figure over it (and NGL before it)."""
+    k = v.d.scale
+    s = 0.9 * k
+    v.d.msp.add_lwpolyline([v.p(x - s, y + 1.4 * s), v.p(x + s, y + 1.4 * s), v.p(x, y), v.p(x - s, y + 1.4 * s)],
+                           dxfattribs={"layer": "DIMENSION", "color": 3})
+    v.d.msp.add_line(v.p(x - s, y + 1.4 * s), v.p(x + 5 * k, y + 1.4 * s), dxfattribs={"layer": "DIMENSION", "color": 3})
+    _t(v, value, x - s, y + 1.6 * s, 55.0, layer="DIMENSION", style="Romans", colour=7)
+    if word:
+        _t(v, word, x - 1.6 * s, y + 1.6 * s, 55.0, TextEntityAlignment.BOTTOM_RIGHT, layer="DIMENSION", style="Romans", colour=7)
+
+
+def _dim(v, a, b, off, vertical=False):
+    v.dim(a, b, off, vertical=vertical, house=True, layer="DIMENSION")
+
+
+def _lvl(value: float) -> str:
+    return f"{value:+.3f}" if abs(value) > 1e-6 else "0.00"
 
 
 # --- the layout -------------------------------------------------------------------------------------------------------------
 
-def _layout(dwg, project, fd: Foundations) -> None:
+def _strip_sections(fd) -> list:
+    """[(letter, strips)]: a section through each strip type, A-A, B-B, ..."""
+    groups: dict = {}
+    for s in fd.strips:
+        groups.setdefault(s.type, []).append(s)
+    return [(chr(ord("A") + k), groups[t]) for k, t in enumerate(sorted(groups, key=lambda q: int(q[2:])))]
+
+
+def _sheet_title(dwg, text: str) -> None:
+    """The sheet's title in large green bold capitals across the top, as the office heads its detail sheets."""
+    s = dwg.scale
+    x0, _y0, x1, _y1 = dwg._area
+    v = dwg.place(x1 - x0 - 1, 20.0 * 1.4 * s, dwg.scale)
+    v.text(text, (x1 - x0) / 2, 20.0 * 0.2 * s, 20.0, TextEntityAlignment.BOTTOM_CENTER, "G-ANNO-TEXT", style="Arial_B",
+           colour=3)
+
+
+def _layout(dwg, project, fd: Foundations, ctypes: dict, sections: list) -> None:
     g = project.grid
     pads = fd.pads
     xs = [a.pos for a in g.v]
     ys = [a.pos for a in g.h]
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    pad = 3500.0
-    W, H = x1 - x0 + 2 * pad, y1 - y0 + 2 * pad
-    sc = dwg.fit_scale(W, H, (100, 125, 150, 200, 250))
-    v = dwg.place(W, H + 16 * sc, sc)                     # the title is written under the view
-    v.oy += 16 * sc
-    X = lambda x: x - x0 + pad                    # noqa: E731
-    Y = lambda y: y - y0 + pad                    # noqa: E731
+    for p in pads:                                       # footings may reach past the outer grid lines
+        r = (p.cx - p.B / 2, p.cy - (p.Ly or p.B) / 2, p.cx + p.B / 2, p.cy + (p.Ly or p.B) / 2)
+        x0, y0, x1, y1 = min(x0, r[0]), min(y0, r[1]), max(x1, r[2]), max(y1, r[3])
+    if fd.raft:
+        x0, y0, x1, y1 = min(x0, fd.raft.x0), min(y0, fd.raft.y0), max(x1, fd.raft.x1), max(y1, fd.raft.y1)
+    for c in fd.caps:
+        x0, y0, x1, y1 = min(x0, c.x0), min(y0, c.y0), max(x1, c.x1), max(y1, c.y1)
+    band = 30.0                                          # printed mm round the footings: dims, bubbles
+    W0, H0 = x1 - x0, y1 - y0
+    sc = dwg.fit_scale(W0 + 2 * band * 100, H0 + 2 * band * 100 + 60 * 100, (50, 100, 125, 150, 200, 250))
+    dwg.use_scale(sc)
+    _sheet_title(dwg, "FOUNDATION DETAILS")
+    dwg.break_row()
+    k = sc
+    B_ = band * k
+    W, H = W0 + 2 * B_, H0 + 2 * B_
+    below = 16 * k
+    v = dwg.place(W, H + below, sc)
+    v.oy += below * v.f
+    X = lambda x: x - x0 + B_                    # noqa: E731
+    Y = lambda y: y - y0 + B_                    # noqa: E731
+    r = SIZE["grid_bubble_r"] * k
+    dim_off = 10.0 * k
+    bub = 20.0 * k
     for a in g.v:
-        v.line((X(a.pos), Y(y0) - 1500), (X(a.pos), Y(y1) + 1500), "S-DETL-GRID")
-        v.circle((X(a.pos), Y(y1) + 2100), 500, "S-DETL-GRID", fill=False)
-        v.text(a.label, X(a.pos), Y(y1) + 2100, 3.0)
+        v.line((X(a.pos), Y(y0) - bub + r), (X(a.pos), Y(y1) + bub - r), "Axis Line(Dir 1)")
+        for yy in (Y(y1) + bub, Y(y0) - bub):
+            v.circle((X(a.pos), yy), r, "S-GRID-IDEN", fill=False)
+            v.text(a.label, X(a.pos), yy, SIZE["grid_text"], TextEntityAlignment.MIDDLE_CENTER, "S-GRID-IDEN", style="Arial_1",
+                   colour=1)
     for a in g.h:
-        v.line((X(x0) - 1500, Y(a.pos)), (X(x1) + 1500, Y(a.pos)), "S-DETL-GRID")
-        v.circle((X(x0) - 2100, Y(a.pos)), 500, "S-DETL-GRID", fill=False)
-        v.text(a.label, X(x0) - 2100, Y(a.pos), 3.0)
-    if fd.system == "raft":
-        r = fd.raft
-        v.rect(X(r.x0), Y(r.y0), X(r.x1), Y(r.y1))
-        v.text(f"RAFT {r.h} THICK", X((r.x0 + r.x1) / 2), Y(r.y0) + 350, 2.5)
+        v.line((X(x0) - bub + r, Y(a.pos)), (X(x1) + bub - r, Y(a.pos)), "Axis Line(Dir 1)")
+        for xx in (X(x0) - bub, X(x1) + bub):
+            v.circle((xx, Y(a.pos)), r, "S-GRID-IDEN", fill=False)
+            v.text(a.label, xx, Y(a.pos), SIZE["grid_text"], TextEntityAlignment.MIDDLE_CENTER, "S-GRID-IDEN", style="Arial_1",
+                   colour=1)
+    for ax_, bx_ in zip(g.v, g.v[1:]):
+        for yy, off in ((Y(y1), dim_off), (Y(y0), -dim_off)):
+            v.dim((X(ax_.pos), yy), (X(bx_.pos), yy), off, house=True, layer="CALLOUT TEXT")
+    for ay_, by_ in zip(g.h, g.h[1:]):
+        for xx, off in ((X(x1), dim_off), (X(x0), -dim_off)):
+            v.dim((xx, Y(ay_.pos)), (xx, Y(by_.pos)), off, vertical=True, house=True, layer="CALLOUT TEXT")
+    # the ground floor slab's mesh in each bay with slab
+    if project.levels and fd.system != "raft":
+        from ..ga import _bays
+        bays = _bays(g)
+        for name in project.levels[0].ga.slabs:
+            if name in bays:
+                i, j = bays[name]
+                if min(g.v[i + 1].pos - g.v[i].pos, g.h[j + 1].pos - g.h[j].pos) < 1500:
+                    continue
+                mx, my = (g.v[i].pos + g.v[i + 1].pos) / 2, (g.h[j].pos + g.h[j + 1].pos) / 2
+                _mesh_mark(v, X(mx), Y(my), k)
+    # strips: their edges (green) and the wall on them (yellow)
     for s in fd.strips:
         (ax, ay), (bx, by) = s.a, s.b
-        hw = s.B / 2
-        if s.axis == "x":
-            v.rect(X(ax), Y(ay) - hw, X(bx), Y(ay) + hw, "S-DETL-CONC-HIDN")
-        else:
-            v.rect(X(ax) - hw, Y(ay), X(ax) + hw, Y(by), "S-DETL-CONC-HIDN")
-    for k, s in enumerate(fd.strips):
-        if k == 0 or fd.strips[k - 1].type != s.type or k % 6 == 0:
-            mx, my = (s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2
-            v.text(s.type, X(mx) + (0 if s.axis == "x" else s.B / 2 + 80), Y(my) + (s.B / 2 + 80 if s.axis == "x" else 0), 1.8,
-                   TextEntityAlignment.BOTTOM_LEFT)
+        hw, ww = s.B / 2, 112.5
+        for off, layer, col in ((-hw, "FOOTING OUTLINE", 3), (hw, "FOOTING OUTLINE", 3), (-ww, "BLOCK WALL", 2), (ww, "BLOCK WALL", 2)):
+            if s.axis == "x":
+                a_, b_ = (X(ax), Y(ay) + off), (X(bx), Y(ay) + off)
+            else:
+                a_, b_ = (X(ax) + off, Y(ay)), (X(ax) + off, Y(by))
+            v.d.msp.add_line(v.p(*a_), v.p(*b_), dxfattribs={"layer": layer, "color": col, "linetype": "CONTINUOUS"})
+    # ground beams: straps and ties
+    for gb in fd.beams:
+        hw = gb.width / 2
+        horiz = abs(gb.a[1] - gb.b[1]) < 1
+        for off in (-hw, hw):
+            if horiz:
+                a_, b_ = (X(gb.a[0]), Y(gb.a[1]) + off), (X(gb.b[0]), Y(gb.b[1]) + off)
+            else:
+                a_, b_ = (X(gb.a[0]) + off, Y(gb.a[1])), (X(gb.b[0]) + off, Y(gb.b[1]))
+            v.d.msp.add_line(v.p(*a_), v.p(*b_), dxfattribs={"layer": "Beams", "color": 2})
+        mx, my = X((gb.a[0] + gb.b[0]) / 2), Y((gb.a[1] + gb.b[1]) / 2)
+        v.text(gb.type, mx + (0 if horiz else hw + 0.8 * k), my + (hw + 0.8 * k if horiz else 0), 1.65,
+               TextEntityAlignment.BOTTOM_CENTER if horiz else TextEntityAlignment.MIDDLE_LEFT, "Foundation Name", style="Column Label")
+    if fd.raft is not None:
+        rf = fd.raft
+        v.rect(X(rf.x0), Y(rf.y0), X(rf.x1), Y(rf.y1), "Pad Base")
+        v.text(f"RAFT {rf.h} THICK", X((rf.x0 + rf.x1) / 2), Y(rf.y0) + 3 * k, 2.5, TextEntityAlignment.MIDDLE_CENTER,
+               "Foundation Name", style="Column Label")
+        if rf.drop:
+            for p in pads:
+                d2 = rf.drop / 2
+                v.d.msp.add_lwpolyline([v.p(X(p.x) - d2, Y(p.y) - d2), v.p(X(p.x) + d2, Y(p.y) - d2), v.p(X(p.x) + d2, Y(p.y) + d2),
+                                        v.p(X(p.x) - d2, Y(p.y) + d2)], close=True,
+                                       dxfattribs={"layer": "FOOTING OUTLINE", "color": 6})
+            v.text(f"RAFT THICKENED TO {rf.drop_h} UNDER THE COLUMNS ({rf.drop} SQUARE)", X((rf.x0 + rf.x1) / 2),
+                   Y(rf.y0) + 6 * k, 1.8, TextEntityAlignment.MIDDLE_CENTER, "Foundation Name", style="Column Label")
     for cf in fd.combined:
-        v.rect(X(cf.x0), Y(cf.y0), X(cf.x1), Y(cf.y1))
-        v.text(cf.name, X(cf.x1) + 80, Y(cf.y0) - 80, 2.2, TextEntityAlignment.TOP_LEFT)
+        v.d.msp.add_lwpolyline([v.p(X(cf.x0), Y(cf.y0)), v.p(X(cf.x1), Y(cf.y0)), v.p(X(cf.x1), Y(cf.y1)), v.p(X(cf.x0), Y(cf.y1))],
+                               close=True, dxfattribs={"layer": "Pad Base", "color": 6})
+        v.text(cf.name, X(cf.x1) - 0.6 * k, Y(cf.y0) + 0.6 * k, 1.65, TextEntityAlignment.BOTTOM_RIGHT, "Foundation Name",
+               style="Column Label")
+        _dim(v, (X(cf.x0), Y(cf.y1)), (X(cf.x1), Y(cf.y1)), 2.5 * k)
+        _dim(v, (X(cf.x1), Y(cf.y0)), (X(cf.x1), Y(cf.y1)), 2.5 * k, vertical=True)
     for cp in fd.caps:
-        v.rect(X(cp.x0), Y(cp.y0), X(cp.x1), Y(cp.y1))
+        v.d.msp.add_lwpolyline([v.p(X(cp.x0), Y(cp.y0)), v.p(X(cp.x1), Y(cp.y0)), v.p(X(cp.x1), Y(cp.y1)), v.p(X(cp.x0), Y(cp.y1))],
+                               close=True, dxfattribs={"layer": "Pad Base", "color": 6})
         for px, py in cp.piles:
-            v.circle((X(px), Y(py)), 0.5 * (cp.x1 - cp.x0 if cp.n == 1 else 450) * (1 if cp.n > 1 else 0.6), "S-DETL-CONC-HIDN", fill=False)
-        v.text(cp.type, X(cp.x1) + 80, Y(cp.y0) - 80, 2.2, TextEntityAlignment.TOP_LEFT)
-    # ground beams tying caps on one or two piles to their nearest neighbours, both ways
-    tied = [c for c in fd.caps if c.ties]
-    drawn = set()
-    for c in tied:
-        cx, cy = c.pads[0].x, c.pads[0].y
-        for axis in ("x", "y"):
-            others = [o for o in fd.caps if o is not c and abs((o.pads[0].y if axis == "x" else o.pads[0].x) - (cy if axis == "x" else cx)) < 50]
-            if not others:
-                continue
-            o = min(others, key=lambda q: abs(q.pads[0].x - cx) + abs(q.pads[0].y - cy))
-            key = tuple(sorted((id(c), id(o))))
-            if key in drawn:
-                continue
-            drawn.add(key)
-            ox_, oy_ = o.pads[0].x, o.pads[0].y
-            for off in (-112.5, 112.5):
-                if axis == "x":
-                    v.line((X(cx), Y(cy) + off), (X(ox_), Y(oy_) + off), "S-DETL-CONC-HIDN")
-                else:
-                    v.line((X(cx) + off, Y(cy)), (X(ox_) + off, Y(oy_)), "S-DETL-CONC-HIDN")
-            v.text("GB", X((cx + ox_) / 2) + (0 if axis == "x" else 200), Y((cy + oy_) / 2) + (200 if axis == "x" else 0), 1.8)
+            v.d.msp.add_circle(v.p(X(px), Y(py)), 225.0 if cp.n > 1 else (cp.x1 - cp.x0) * 0.3,
+                               dxfattribs={"layer": "FOOTING OUTLINE", "color": 6})
+        v.text(cp.type, X(cp.x1) - 0.6 * k, Y(cp.y0) + 0.6 * k, 1.65, TextEntityAlignment.BOTTOM_RIGHT, "Foundation Name",
+               style="Column Label")
     for p in pads:
         if p.kind == "pad":
-            half = p.B / 2
-            v.rect(X(p.x) - half, Y(p.y) - half, X(p.x) + half, Y(p.y) + half)
-            v.text(p.type, X(p.x) + half + 80, Y(p.y) - half - 80, 2.2, TextEntityAlignment.TOP_LEFT)
+            Ly = p.Ly or p.B
+            px0, py0, px1, py1 = X(p.cx - p.B / 2), Y(p.cy - Ly / 2), X(p.cx + p.B / 2), Y(p.cy + Ly / 2)
+            v.d.msp.add_lwpolyline([v.p(px0, py0), v.p(px1, py0), v.p(px1, py1), v.p(px0, py1)], close=True,
+                                   dxfattribs={"layer": "Pad Base", "color": 6})
+            v.text(p.type, px1 - 0.6 * k, py0 + 0.6 * k, 1.65, TextEntityAlignment.BOTTOM_RIGHT, "Foundation Name",
+                   style="Column Label")
+            _dim(v, (px0, py1), (px1, py1), 2.5 * k)
+            _dim(v, (px1, py0), (px1, py1), 2.5 * k, vertical=True)
         cb, ch = p.col
-        v.rect(X(p.x) - cb / 2, Y(p.y) - ch / 2, X(p.x) + cb / 2, Y(p.y) + ch / 2, "S-DETL-SECT")
+        cx, cy = X(p.x), Y(p.y)
+        pts = [(cx - cb / 2, cy - ch / 2), (cx + cb / 2, cy - ch / 2), (cx + cb / 2, cy + ch / 2), (cx - cb / 2, cy + ch / 2)]
+        v.pline(pts, "Columns", closed=True)
+        hatch = v.d.msp.add_hatch(color=3, dxfattribs={"layer": "Columns"})
+        hatch.paths.add_polyline_path([v.p(*q) for q in pts], is_closed=True)
+        mark = ctypes.get(p.ref)
+        if mark:
+            v.text(mark, cx + cb / 2 + 0.5 * k, cy + ch / 2 + 0.5 * k, SIZE["column_mark"], TextEntityAlignment.BOTTOM_LEFT,
+                   "0", style="Times New Roman", colour=7)
+    # the section marks: one across a strip of each type
+    for letter, group in sections:
+        s = max(group, key=lambda q: q.length)
+        mx, my = (s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2
+        L = s.B / 2 + 18 * k
+        if s.axis == "x":
+            ends = ((X(mx), Y(my) - L, 0, -1), (X(mx), Y(my) + L, 0, 1))
+        else:
+            ends = ((X(mx) - L, Y(my), -1, 0), (X(mx) + L, Y(my), 1, 0))
+        (ax_, ay_, _, _), (bx_, by_, _, _) = ends
+        v.d.msp.add_line(v.p(ax_, ay_), v.p(bx_, by_), dxfattribs={"layer": "text", "color": 250})
+        for ex, ey, ux, uy in ends:
+            v.text(letter, ex + ux * 2.2 * k, ey + uy * 2.2 * k, 3.6, TextEntityAlignment.MIDDLE_CENTER, "text", style="TEXT")
     title = {"pads": "FOUNDATION LAYOUT", "raft": "RAFT FOUNDATION LAYOUT", "piles": "PILE CAP LAYOUT"}[fd.system]
-    v.title(title, f"SCALE 1:{PAPER * sc} (A3)", W)
+    v.text(title, W / 2, -6 * k, SIZE["plan_title"], TextEntityAlignment.MIDDLE_CENTER, "G-ANNO-TEXT", style="Arial_B",
+           colour=1)
+    v.text(f"SCALE 1:{PAPER * sc} (A3)", W / 2, -12.5 * k, 2.5, TextEntityAlignment.MIDDLE_CENTER, "G-ANNO-TEXT",
+           style="Arial_1")
 
 
-# --- pads -------------------------------------------------------------------------------------------------------------------
-
-def _starters(v, p, top, yb, dia, basis, ox, B, h, c):
-    """The column on its footing: the kicker, the starters with their feet on the mat, three links."""
-    ncol, dcol = p.col_bars
-    foot = 200                                   # as the column details (S-301) schedule the starters
-    lp = lap(dcol, basis.fcu, compression=True)
-    vertical = h - c - 2 * dia + KICKER + lp
-    cb, ch = p.col
-    col_h = 1200.0
-    xc0, xc1 = ox + B / 2 - cb / 2, ox + B / 2 + cb / 2
-    v.pline([(xc0, top), (xc0, top + KICKER + col_h), (xc1, top + KICKER + col_h), (xc1, top)])
-    v.line((xc0, top + KICKER), (xc1, top + KICKER), "S-DETL-CONC-HIDN")
-    for side in (-1, 1):
-        xs_ = ox + B / 2 + side * (cb / 2 - basis.cover_column - 8 - dcol / 2)
-        y_bar = yb + 2 * dia + dcol / 2
-        v.pline([(xs_ - side * foot, y_bar), (xs_, y_bar), (xs_, y_bar + vertical)], "S-DETL-REIN")
-    for k in range(3):
-        y = top - 100 - k * max((h - 200) / 3, 80)
-        v.line((xc0 + basis.cover_column, y), (xc1 - basis.cover_column, y), "S-DETL-LINK")
-    v.leader((xc1 - basis.cover_column - 8 - dcol / 2, top + KICKER + lp * 0.6), (ox + B + 450, top + KICKER + col_h * 0.8),
-             f"{ncol}Y{dcol} STARTERS: SEE COLUMN DETAILS (S-301)")
-    v.leader((xc1 - basis.cover_column - 40, top - 100), (ox + B + 450, top + 350), "3R10 LINKS: SEE COLUMN DETAILS (S-301)")
-    v.dim((xc1, top), (xc1, top + KICKER), 150, vertical=True)
-    v.dim((xc1, top + KICKER), (xc1, top + KICKER + lp), 400, vertical=True, text=f"LAP {lp}")
-    return col_h
+def _mesh_mark(v, x, y, k):
+    """The office's mark for the ground floor slab's mesh: a red circle crossed both ways, and its type under it."""
+    r = 2.4 * k
+    v.d.msp.add_circle(v.p(x, y), r, dxfattribs={"layer": "REINFORCEMENT", "color": 1})
+    for i in range(-3, 4):
+        o = i * r / 4
+        w = math.sqrt(max(r * r - o * o, 0.0))
+        v.d.msp.add_line(v.p(x + o, y - w), v.p(x + o, y + w), dxfattribs={"layer": "REINFORCEMENT", "color": 1})
+        v.d.msp.add_line(v.p(x - w, y + o), v.p(x + w, y + o), dxfattribs={"layer": "REINFORCEMENT", "color": 1})
+    v.text(f"BRC Mesh Type {MESH}", x, y - r - 1.2 * k, 1.1, TextEntityAlignment.MIDDLE_CENTER, "text", style="Standard")
 
 
-def _levels(v, ox, oy, top, B, h, basis):
-    fl = -basis.foundation_depth - h / 1000
-    v.text(f"TOP OF FOOTING -{basis.foundation_depth:.3f}", ox - 150, top + 60, 2.2, TextEntityAlignment.BOTTOM_RIGHT)
-    v.text(f"FOUNDING LEVEL {fl:.3f}", ox - 150, oy + BLINDING - 30, 2.2, TextEntityAlignment.TOP_RIGHT)
-    v.text("50 BLINDING", ox + B + 150, oy + BLINDING / 2, 2.0, TextEntityAlignment.MIDDLE_LEFT)
+# --- section A-A: a strip under a wall --------------------------------------------------------------------------------------
 
-
-def _type_detail(dwg, t: str, pads: list, reg, basis) -> None:
-    p = pads[0]
+def _section_strip(dwg, project, letter: str, group: list, reg, basis) -> None:
+    """A section through an external wall on its strip: the strip on its blinding, the blockwall up to the ground
+    floor, the ground floor slab on hardcore and filling with its mesh, the levels from natural ground."""
+    s = group[0]
+    k = dwg.scale
+    B, h = s.B, s.h
     c = basis.cover_foundation
-    B, h, dia, n, s = p.B, p.h, p.dia, p.n, p.spacing
-    member = f"{t} ({len(pads)} no.)"
-    straight = B - 2 * c
-    bar1 = reg.add(member, dia, "00", {"A": straight}, len(pads), n)
-    bar2 = reg.add(member + " ", dia, "00", {"A": straight}, len(pads), n)
-    cb, ch = p.col
-    # plan
-    v = dwg.place(B + 1600, B + 900 + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 300.0, 450.0
-    v.rect(ox, oy, ox + B, oy + B)
-    v.rect(ox + B / 2 - cb / 2, oy + B / 2 - ch / 2, ox + B / 2 + cb / 2, oy + B / 2 + ch / 2, "S-DETL-SECT")
-    for k in range(n):
-        off = c + dia / 2 + k * s
-        v.line((ox + c, oy + off), (ox + B - c, oy + off), "S-DETL-REIN")
-        v.line((ox + off, oy + c), (ox + off, oy + B - c), "S-DETL-REIN")
-    v.leader((ox + B - c - 100, oy + c + dia / 2 + s), (ox + B + 250, oy + B * 0.35), callout(n, bar1, s, "B1"))
-    v.leader((ox + c + dia / 2 + s, oy + B - c - 100), (ox + B + 250, oy + B * 0.75), callout(n, bar2, s, "B2"))
-    v.dim((ox, oy), (ox + B, oy), -260)
-    v.dim((ox, oy), (ox, oy + B), -260, vertical=True)
-    v.title(f"FOOTING TYPE {t}: PLAN", "SCALE 1:50 (A3)", B + 1600)
-    # section
-    Wd = B + 2200 + 1200 + 3300                          # room for the levels on the left and the labels on the right
-    Hd = BLINDING + h + KICKER + 1200 + 1000
-    v = dwg.place(Wd, Hd + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 1900.0, 450.0
-    top = oy + BLINDING + h
-    v.rect(ox - 100, oy, ox + B + 100, oy + BLINDING, "S-DETL-CONC-HIDN")
-    outline = [(ox, oy + BLINDING), (ox + B, oy + BLINDING), (ox + B, top), (ox, top)]
-    v.hatch_concrete(outline)
-    v.pline(outline, closed=True)
-    yb = oy + BLINDING + c
-    v.line((ox + c, yb + dia / 2), (ox + B - c, yb + dia / 2), "S-DETL-REIN")               # B1 in elevation
-    for k in range(n):                                                                    # B2 cut, above B1
-        v.circle((ox + c + dia / 2 + k * s, yb + dia * 1.5), dia / 2)
-    col_h = _starters(v, p, top, yb, dia, basis, ox, B, h, c)
-    gl = top + basis.foundation_depth * 1000
-    v.line((ox - 500, min(gl, top + KICKER + col_h)), (ox + B + 500, min(gl, top + KICKER + col_h)), "S-DETL-CONC-HIDN")
-    v.leader((ox + B * 0.3, yb + dia / 2), (ox + B + 450, oy - 250), callout(n, bar1, s, "B1"))
-    v.dim((ox, oy + BLINDING), (ox + B, oy + BLINDING), -380)
-    v.dim((ox, oy + BLINDING), (ox, top), -300, vertical=True)
-    _levels(v, ox, oy, top, B, h, basis)
-    v.title(f"FOOTING TYPE {t}: SECTION", "SCALE 1:50 (A3)", Wd)
+    ffl = basis.ground_above_ngl * 1000 - SLAB             # the slab's underside (its top is the ground floor)
+    top_ftg = ffl - basis.foundation_depth * 1000          # top of the pads
+    found = top_ftg - 300                                  # the strip founded with the typical pad
+    wall_bot = found + h
+    slab_len = 2600.0
+    left = 1600.0
+    W = left + B + slab_len + 30 * k
+    depth = ffl + SLAB + 600 - (found - BLINDING) + 14 * k
+    v = dwg.place(W, depth + 12 * k, DETAIL_SCALE)
+    base = -(found - BLINDING) + 12 * k                     # local y of natural ground
+    Y = lambda yy: base + yy                                # noqa: E731
+    ox = left                                               # the strip's left face
+    xw0, xw1 = ox + B / 2 - 112.5, ox + B / 2 + 112.5
+    # blinding, strip
+    v.rect(ox - 50, Y(found - BLINDING), ox + B + 50, Y(found), "Concrete")
+    v.rect(ox, Y(found), ox + B, Y(wall_bot), "Concrete")
+    # the wall from the strip to the ground floor, the slab on it to the inside
+    v.pline([(xw0, Y(wall_bot)), (xw0, Y(ffl + SLAB))], "blockwall 225")
+    v.pline([(xw1, Y(wall_bot)), (xw1, Y(ffl))], "blockwall 225")
+    v.line((xw0, Y(ffl + SLAB)), (xw1 + slab_len, Y(ffl + SLAB)), "Concrete")
+    v.line((xw1, Y(ffl)), (xw1 + slab_len, Y(ffl)), "Concrete")
+    v.line((xw1, Y(ffl - HARDCORE)), (xw1 + slab_len, Y(ffl - HARDCORE)), "LEADERS")
+    v.d.msp.add_line(v.p(xw1 + 60, Y(ffl + SLAB - 30)), v.p(xw1 + slab_len, Y(ffl + SLAB - 30)),
+                     dxfattribs={"layer": "REINFORCEMENT", "color": 1})
+    _break_v(v, xw1 + slab_len, Y(ffl - HARDCORE), Y(ffl + SLAB))
+    # natural ground outside
+    v.line((ox - 1400, Y(0)), (xw0, Y(0)), "Concrete")
+    # bars of a reinforced strip
+    if s.trans:
+        dtr, st = s.trans
+        nl, dl = s.long
+        length = sum(x.length for x in group)
+        b_tr = reg.add(f"{s.type} strips", dtr, "21", {"A": h - 2 * c, "B": B - 2 * c, "C": h - 2 * c}, 1,
+                       int(length // st) + len(group))
+        b_l = None
+        for run in group:                               # along each run, in stock lengths lapped a full lap
+            for a, b in lapped_lengths(0.0, run.length - 2 * c, dl, basis.fcu):
+                bar = reg.add(f"{s.type} strips along", dl, "00", {"A": up25(b - a)}, 1, nl)
+                b_l = b_l or bar
+        v.pline([(ox + c, Y(wall_bot - c)), (ox + c, Y(found + c)), (ox + B - c, Y(found + c)), (ox + B - c, Y(wall_bot - c))], "BAR")
+        for i in range(nl):
+            x = ox + c + dl + i * (B - 2 * c - 2 * dl) / max(nl - 1, 1)
+            v.circle((x, Y(found + c + dtr + dl / 2)), max(dl / 2, 12), "BAR", fill=False)
+        _t(v, f"Y{dtr}-{b_tr.mark}-{st}B", ox + B + 150, Y(found + c), LABEL)
+        _t(v, f"{nl}Y{dl}-{b_l.mark} ALONG", ox + B + 150, Y(found + c + 120), LABEL)
+    # dimensions
+    _dim(v, (ox, Y(found - BLINDING)), (ox + B, Y(found - BLINDING)), -4 * k)
+    _dim(v, (ox, Y(found - BLINDING)), (ox, Y(found)), -3 * k, vertical=True)
+    _dim(v, (ox, Y(found)), (ox, Y(wall_bot)), -3 * k, vertical=True)
+    _dim(v, (xw1, Y(wall_bot)), (xw1, Y(ffl)), 4 * k, vertical=True)
+    # levels
+    _level(v, ox - 900, Y(0), "0.00", "NGL")
+    _level(v, xw1 + 300, Y(ffl + SLAB), _lvl((ffl + SLAB) / 1000))
+    _level(v, ox - 300, Y(wall_bot), _lvl(wall_bot / 1000))
+    # the grid line on the wall, its bubble over it
+    r = SIZE["grid_bubble_r"] * k * 0.6
+    gx = (xw0 + xw1) / 2
+    v.line((gx, Y(found)), (gx, Y(ffl + SLAB + 500)), "Axis Line(Dir 1)")
+    v.circle((gx, Y(ffl + SLAB + 500) + r), r, "S-GRID-IDEN", fill=False)
+    v.text(_grid_label(project, s), gx, Y(ffl + SLAB + 500) + r, SIZE["grid_text"] * 0.6, TextEntityAlignment.MIDDLE_CENTER,
+           "S-GRID-IDEN", style="Arial_1", colour=1)
+    # the build-up, the mesh
+    xn = xw1 + slab_len * 0.45
+    for i, txt in enumerate((f"{SLAB}mm Thick Concrete Slab", f"{HARDCORE}mm Thick Hardcore", "Well compacted earth filling")):
+        yy = Y(ffl - HARDCORE - 120 - i * 1.7 * NOTE)
+        _t(v, txt, xn + 60, yy + 0.3 * k, NOTE)
+        v.line((xn, yy), (xn + 23 * k, yy), "LEADERS")
+    v.line((xn, Y(ffl - HARDCORE - 120 - 2 * 1.7 * NOTE)), (xn, Y(ffl + SLAB + 100)), "LEADERS")
+    mx = xw1 + slab_len * 0.4
+    v.line((mx, Y(ffl + SLAB - 30)), (mx, Y(ffl + SLAB + 3.5 * k)), "LEADERS")
+    v.line((mx, Y(ffl + SLAB + 3.5 * k)), (mx + 12 * k, Y(ffl + SLAB + 3.5 * k)), "LEADERS")
+    _t(v, "BRC MESH", mx + 0.4 * k, Y(ffl + SLAB + 3.5 * k) + 0.4 * k, NOTE * 1.3)
+    _t(v, f"Type {MESH}", mx + 0.4 * k, Y(ffl + SLAB + 3.5 * k) - 0.5 * k, NOTE * 1.3, TextEntityAlignment.TOP_LEFT)
+    _t(v, "225mm blockwall, hollows filled", xw0 - 150, Y((wall_bot + 0) / 2), NOTE, TextEntityAlignment.MIDDLE_RIGHT)
+    v.text(f"SECTION {letter}-{letter}", ox + B + slab_len * 0.55, 6.5 * k, 4.2, TextEntityAlignment.MIDDLE_CENTER, "Rebar Label",
+           style="Rebar Label")
+    v.text(f"{s.type}: {B} x {h} {'PLAIN CONCRETE' if not s.trans else 'REINFORCED'} STRIP, {len(group)} RUNS",
+           ox + B + slab_len * 0.55, 2.0 * k, 2.0, TextEntityAlignment.MIDDLE_CENTER, "Rebar Label", style="Rebar Label")
 
 
-# --- combined footings ------------------------------------------------------------------------------------------------------
+def _grid_label(project, s) -> str:
+    """The grid line a strip runs on."""
+    g = project.grid
+    axes, pos = (g.h, s.a[1]) if s.axis == "x" else (g.v, s.a[0])
+    a = min(axes, key=lambda q: abs(q.pos - pos))
+    return a.label if abs(a.pos - pos) < 50 else ""
+
+
+def _break_v(v, x, y0, y1):
+    """A break line closing a slab drawn in part."""
+    k = v.d.scale
+    ym = (y0 + y1) / 2
+    v.pline([(x, y0 - 0.6 * k), (x, ym - 0.4 * k), (x + 1.4 * k, ym + 0.1 * k), (x - 1.4 * k, ym - 0.1 * k), (x, ym + 0.4 * k),
+             (x, y1 + 0.6 * k)], "Break Line")
+
+
+# --- a footing in plan and section (base types, combined footings) ----------------------------------------------------------
+
+def _footing(dwg, title: str, sub: str, Lx: float, Ly: float, h: float, cols: list, xbar, ybar, basis, top=None,
+             strap=None) -> None:
+    """A footing as the office draws a base type: the plan with one bar each way drawn (its distribution line and
+    label), the column(s), the chained dimensions under and to the right; the section along x under it, with the
+    U-bars, the bars across cut, the column stub with its starter and the note to see the column details; the
+    title under. xbar / ybar: (bar, n, spacing) of the bars along x / y; top: (bar, n, spacing) along x at the top."""
+    k = dwg.scale
+    c = basis.cover_foundation
+    note_w = 24 * k
+    note_w = max(note_w, 0.55 * TITLE * max(len(title), len(sub)) - Lx / 2)
+    W = 150 + Lx + 100 + max(14 * k, note_w - (Lx - max(x for x, _y, _b, _h in cols)))
+    T = 13 * k                                          # the title under the section
+    S = BLINDING + h + STUB + 2 * k
+    G = 17 * k                                          # the plan's dimensions under it
+    H = T + S + G + Ly + 3 * k
+    v = dwg.place(W, H, DETAIL_SCALE)
+    ox = 150.0
+    oy = T + S + G                                      # the plan's origin
+    # --- plan
+    v.rect(ox, oy, ox + Lx, oy + Ly, "Concrete")
+    for x, y, cb, ch in cols:
+        v.rect(ox + x - cb / 2, oy + y - ch / 2, ox + x + cb / 2, oy + y + ch / 2, "Column Line(D)")
+    if strap:
+        for x, y, cb, ch, ax_, sgn in strap:
+            hw = (ch if ax_ == "x" else cb) / 2
+            for o in (-hw, hw):
+                if ax_ == "x":
+                    v.d.msp.add_line(v.p(ox + x, oy + y + o), v.p(ox + Lx + 4 * k if sgn > 0 else ox - 4 * k, oy + y + o),
+                                     dxfattribs={"layer": "Beams", "color": 2})
+                else:
+                    v.d.msp.add_line(v.p(ox + x + o, oy + y), v.p(ox + x + o, oy + Ly + 4 * k if sgn > 0 else oy - 4 * k),
+                                     dxfattribs={"layer": "Beams", "color": 2})
+    ret = 0.09 * min(Lx, Ly) + 40
+    bar, n, s = xbar
+    yb = oy + max(c + 40, 0.13 * Ly)
+    v.d.msp.add_lwpolyline([v.p(ox + c, yb + ret), v.p(ox + c, yb), v.p(ox + Lx - c, yb), v.p(ox + Lx - c, yb + ret)],
+                           dxfattribs={"layer": "Top Rebar Line", "color": 1})
+    xd = ox + 0.12 * Lx
+    _span_line(v, (xd, oy + c), (xd, oy + Ly - c), (xd, yb))
+    _t(v, label(n, bar, s), xd + 0.5 * k, yb + 0.5 * k, LABEL)
+    bar_y, n_y, s_y = ybar
+    clear = lambda x: all(abs(x - cx_) > cb_ / 2 + 2.5 * k for cx_, _y, cb_, _h in cols)   # noqa: E731
+    xb = ox + next((f * Lx for f in (1 - max(c + 40, 0.16 * Lx) / Lx, 0.5, 0.62, 0.38, 0.75) if clear(f * Lx)),
+                   Lx - max(c + 40, 0.16 * Lx))
+    v.d.msp.add_lwpolyline([v.p(xb - ret, oy + c), v.p(xb, oy + c), v.p(xb, oy + Ly - c), v.p(xb - ret, oy + Ly - c)],
+                           dxfattribs={"layer": "Top Rebar Line", "color": 1})
+    yd = oy + 0.82 * Ly
+    _span_line(v, (ox + c, yd), (ox + Lx - c, yd), (xb, yd))
+    _t(v, label(n_y, bar_y, s_y), xb - 0.5 * k, oy + 0.3 * Ly, LABEL, TextEntityAlignment.BOTTOM_LEFT, rot=90.0)
+    if top:
+        tb, tn, ts = top
+        yt = oy + 0.5 * Ly
+        v.d.msp.add_line(v.p(ox + c, yt), v.p(ox + Lx - c, yt), dxfattribs={"layer": "Top Rebar Line", "color": 3})
+        above = max(y + ch_ / 2 for _x, y, _b, ch_ in cols)          # clear of the columns, over the bar's line
+        _t(v, label(tn, tb, ts, "T"), xb + 0.8 * k, oy + above + 0.4 * k, LABEL, colour=3)
+        v.d.msp.add_line(v.p(xb + 1.5 * k, yt), v.p(xb + 1.5 * k, oy + above + 0.3 * k), dxfattribs={"layer": "text", "color": 3})
+    # chained dimensions: the column faces, then overall
+    xs_ = sorted({0.0, Lx} | {x - cb / 2 for x, _y, cb, _h in cols} | {x + cb / 2 for x, _y, cb, _h in cols})
+    ys_ = sorted({0.0, Ly} | {y - ch / 2 for _x, y, _b, ch in cols} | {y + ch / 2 for _x, y, _b, ch in cols})
+    xs_ = [q for q in xs_ if -1 <= q <= Lx + 1]
+    ys_ = [q for q in ys_ if -1 <= q <= Ly + 1]
+    for a, b in zip(xs_, xs_[1:]):
+        if b - a > 1:
+            _dim(v, (ox + a, oy), (ox + b, oy), -4 * k)
+    _dim(v, (ox, oy), (ox + Lx, oy), -9 * k)
+    for a, b in zip(ys_, ys_[1:]):
+        if b - a > 1:
+            _dim(v, (ox + Lx, oy + a), (ox + Lx, oy + b), 4 * k, vertical=True)
+    _dim(v, (ox + Lx, oy), (ox + Lx, oy + Ly), 9 * k, vertical=True)
+    # --- section along x
+    ys0 = T
+    bot = ys0 + BLINDING
+    top_ = bot + h
+    v.rect(ox - 100, ys0, ox + Lx + 100, bot, "Concrete")
+    edges = sorted([(x - cb / 2, x + cb / 2) for x, _y, cb, _h in cols])
+    pts = [(ox + edges[0][0], top_), (ox, top_), (ox, bot), (ox + Lx, bot), (ox + Lx, top_), (ox + edges[-1][1], top_)]
+    v.pline(pts, "Concrete")
+    for (a0, a1), (b0, _b1) in zip(edges, edges[1:]):
+        v.line((ox + a1, top_), (ox + b0, top_), "Concrete")
+    for x, _y, cb, _h in cols:
+        v.line((ox + x - cb / 2, top_), (ox + x - cb / 2, top_ + STUB), "Concrete")
+        v.line((ox + x + cb / 2, top_), (ox + x + cb / 2, top_ + STUB), "Concrete")
+        _break(v, ox + x, top_ + STUB, cb)
+        xs_bar = ox + x - cb / 2 + basis.cover_column + 18
+        v.d.msp.add_lwpolyline([v.p(xs_bar, top_ + STUB - 30), v.p(xs_bar, bot + c + 2 * bar.dia + 10),
+                                v.p(xs_bar - 200, bot + c + 2 * bar.dia + 10)], dxfattribs={"layer": "BAR", "color": 1})
+    v.d.msp.add_lwpolyline([v.p(ox + c, top_ - c), v.p(ox + c, bot + c), v.p(ox + Lx - c, bot + c), v.p(ox + Lx - c, top_ - c)],
+                           dxfattribs={"layer": "BAR", "color": 1})
+    for i in range(n_y):
+        x = ox + c + bar_y.dia / 2 + i * (Lx - 2 * c - bar_y.dia) / max(n_y - 1, 1)
+        v.d.msp.add_circle(v.p(x, bot + c + bar.dia + bar_y.dia / 2 + 4), max(bar_y.dia / 2, 12),
+                           dxfattribs={"layer": "BAR", "color": 1})
+    if top:
+        v.d.msp.add_line(v.p(ox + c, top_ - c), v.p(ox + Lx - c, top_ - c), dxfattribs={"layer": "BAR", "color": 3})
+    xr = ox + max(x + cb / 2 for x, _y, cb, _h in cols)
+    for i, txt in enumerate(("see column", "details for", "starter bars")):
+        _t(v, txt, xr + 0.6 * k, top_ + STUB - 1.2 * k - i * 1.35 * NOTE, NOTE)
+    _dim(v, (ox + Lx + 100, bot), (ox + Lx + 100, top_), 3 * k, vertical=True)
+    _dim(v, (ox + Lx + 100, ys0), (ox + Lx + 100, bot), 3 * k, vertical=True)
+    _t(v, title, ox + Lx / 2, 6.5 * k, TITLE, TextEntityAlignment.BOTTOM_CENTER, layer="text", style="Arial_1")
+    _t(v, sub, ox + Lx / 2, 2.4 * k, TITLE, TextEntityAlignment.BOTTOM_CENTER, layer="text", style="Arial_1")
+    return v, ox, oy
+
+
+def _base_type(dwg, t: str, group: list, reg, basis) -> None:
+    """A base type: its U-bars each way (the office's form: legs up the sides to the top cover), one mark for a
+    square base (the same bar both ways), two for a rectangular one."""
+    p = group[0]
+    c = basis.cover_foundation
+    Lx, Ly, h, dia, s = p.B, p.Ly or p.B, p.h, p.dia, p.spacing
+    leg = h - 2 * c
+    bx = reg.add(t, dia, "21", {"A": leg, "B": Lx - 2 * c, "C": leg}, len(group), p.n)
+    by = reg.add(t, dia, "21", {"A": leg, "B": Ly - 2 * c, "C": leg}, len(group), p.n_y)
+    cols = [(Lx / 2 - p.ex, Ly / 2 - p.ey, p.col[0], p.col[1])]
+    strap = []
+    for ax_, _l, _e in p.straps:
+        x, y = cols[0][0], cols[0][1]
+        sgn = 1 if (p.ex < 0 if ax_ == "x" else p.ey < 0) else -1
+        strap.append((x, y, p.col[0], p.col[1], ax_, sgn))
+    kind = {"rectangular": " (RECTANGULAR)", "eccentric": " (ECCENTRIC)", "strap": " (STRAP FOOTING)"}.get(p.shape, "")
+    _footing(dwg, f"BASE TYPE {t[2:]},{kind}", f"{len(group)} No thus", Lx, Ly, h, cols, (bx, p.n, s), (by, p.n_y, s), basis,
+             strap=strap)
+
 
 def _combined_detail(dwg, cf, reg, basis) -> None:
-    """A combined footing: its plan with the columns and the bars (bottom both ways, top along between the columns),
-    and a section along it."""
     c = basis.cover_foundation
-    L, W = (cf.Lx, cf.Ly) if cf.axis == "x" else (cf.Ly, cf.Lx)
+    Lx, Ly, h = cf.Lx, cf.Ly, cf.h
+    leg = h - 2 * c
     db, sb = cf.bottom
     dtr, st = cf.trans
-    n_long = int((W - 2 * c) // sb) + 1
-    n_tr = int((L - 2 * c) // st) + 1
-    member = cf.name
-    b_long = reg.add(member, db, "00", {"A": up25(L - 2 * c)}, 1, n_long)
-    b_tr = reg.add(member, dtr, "00", {"A": up25(W - 2 * c)}, 1, n_tr)
-    b_top = None
+    # bottom bars along the long axis, the transverse ones across it
+    if cf.axis == "x":
+        (dx_, sx_), (dy_, sy_) = (db, sb), (dtr, st)
+    else:
+        (dx_, sx_), (dy_, sy_) = (dtr, st), (db, sb)
+    nx = int(math.ceil((Ly - 2 * c) / sx_ - 1e-9)) + 1
+    ny = int(math.ceil((Lx - 2 * c) / sy_ - 1e-9)) + 1
+    bx = reg.add(cf.name, dx_, "21", {"A": leg, "B": Lx - 2 * c, "C": leg}, 1, nx)
+    by = reg.add(cf.name, dy_, "21", {"A": leg, "B": Ly - 2 * c, "C": leg}, 1, ny)
+    top = None
     if cf.top:
         dt, stp = cf.top
-        n_top = int((W - 2 * c) // stp) + 1
-        b_top = reg.add(member, dt, "00", {"A": up25(L - 2 * c)}, 1, n_top)
-
-    def along(p_):
-        return ((p_.x - cf.x0) if cf.axis == "x" else (p_.y - cf.y0)), ((p_.y - cf.y0) if cf.axis == "x" else (p_.x - cf.x0))
-    # plan, the long axis across the page
-    v = dwg.place(L + 3200, W + 900 + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 300.0, 450.0
-    v.rect(ox, oy, ox + L, oy + W)
-    for p_ in cf.pads:
-        a, b = along(p_)
-        cb, ch = (p_.col if cf.axis == "x" else (p_.col[1], p_.col[0]))
-        v.rect(ox + a - cb / 2, oy + b - ch / 2, ox + a + cb / 2, oy + b + ch / 2, "S-DETL-SECT")
-        v.text(p_.ref, ox + a, oy + b + ch / 2 + 120, 2.0, TextEntityAlignment.BOTTOM_CENTER)
-    for k in range(n_long):
-        y = oy + c + db / 2 + k * sb
-        v.line((ox + c, y), (ox + L - c, y), "S-DETL-REIN")
-    for k in range(n_tr):
-        x = ox + c + dtr / 2 + k * st
-        v.line((x, oy + c), (x, oy + W - c), "S-DETL-REIN")
-    v.leader((ox + L - c - 150, oy + c + db / 2 + sb), (ox + L + 250, oy + W * 0.3), callout(n_long, b_long, sb, "B1"))
-    v.leader((ox + c + dtr / 2 + st, oy + W - c - 100), (ox + L + 250, oy + W * 0.7), callout(n_tr, b_tr, st, "B2"))
-    if b_top is not None:
-        v.text(f"T1: {callout(n_top, b_top, stp, 'T1')} (BETWEEN THE COLUMNS)", ox, oy - 250, 2.0, TextEntityAlignment.TOP_LEFT)
-    v.dim((ox, oy + W), (ox + L, oy + W), 260)
-    v.dim((ox, oy), (ox, oy + W), -260, vertical=True)
-    v.title(f"COMBINED FOOTING {cf.name} ({cf.shape.upper()}): PLAN", "SCALE 1:50 (A3)", L + 3200)
-    # section along
-    h = cf.h
-    Wd = L + 2200 + 3300
-    Hd = BLINDING + h + KICKER + 1200 + 1000
-    v = dwg.place(Wd, Hd + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 1900.0, 450.0
-    top = oy + BLINDING + h
-    v.rect(ox - 100, oy, ox + L + 100, oy + BLINDING, "S-DETL-CONC-HIDN")
-    outline = [(ox, oy + BLINDING), (ox + L, oy + BLINDING), (ox + L, top), (ox, top)]
-    v.hatch_concrete(outline)
-    v.pline(outline, closed=True)
-    yb = oy + BLINDING + c
-    v.line((ox + c, yb + db / 2), (ox + L - c, yb + db / 2), "S-DETL-REIN")
-    for k in range(n_tr):
-        v.circle((ox + c + dtr / 2 + k * st, yb + db + dtr / 2), dtr / 2)
-    if b_top is not None:
-        v.line((ox + c, top - c - cf.top[0] / 2), (ox + L - c, top - c - cf.top[0] / 2), "S-DETL-REIN")
-        v.leader((ox + L * 0.5, top - c - cf.top[0] / 2), (ox + L + 450, top + 600), callout(n_top, b_top, stp, "T1"))
-    for p_ in cf.pads:
-        a, _b = along(p_)
-        cb = p_.col[0] if cf.axis == "x" else p_.col[1]
-        v.pline([(ox + a - cb / 2, top), (ox + a - cb / 2, top + KICKER + 900), (ox + a + cb / 2, top + KICKER + 900),
-                 (ox + a + cb / 2, top)])
-        v.text(p_.ref, ox + a, top + KICKER + 950, 2.0, TextEntityAlignment.BOTTOM_CENTER)
-    v.leader((ox + L * 0.3, yb + db / 2), (ox + L + 450, oy - 250), callout(n_long, b_long, sb, "B1"))
-    v.dim((ox, oy + BLINDING), (ox + L, oy + BLINDING), -380)
-    v.dim((ox, oy + BLINDING), (ox, top), -300, vertical=True)
-    _levels(v, ox, oy, top, L, h, basis)
-    v.text("COLUMN STARTERS: SEE COLUMN DETAILS (S-301)", ox + L + 450, top + KICKER + 900, 2.0, TextEntityAlignment.MIDDLE_LEFT)
-    v.title(f"COMBINED FOOTING {cf.name}: SECTION ALONG", "SCALE 1:50 (A3)", Wd)
+        L, W = (Lx, Ly) if cf.axis == "x" else (Ly, Lx)
+        nt = int(math.ceil((W - 2 * c) / stp - 1e-9)) + 1
+        bt = reg.add(cf.name + " T", dt, "00", {"A": up25(L - 2 * c)}, 1, nt, note="T")
+        top = (bt, nt, stp)
+    cols = [(p.x - cf.x0, p.y - cf.y0, p.col[0], p.col[1]) for p in cf.pads]
+    _footing(dwg, f"COMBINED FOOTING {cf.name},", f"under {' and '.join(p.ref for p in cf.pads)}"
+             , Lx, Ly, h, cols,
+             (bx, nx, sx_), (by, ny, sy_), basis, top=top if cf.axis == "x" else None)
 
 
-# --- strips -----------------------------------------------------------------------------------------------------------------
+# --- ground beams: straps and ties ------------------------------------------------------------------------------------------
 
-def _strip_detail(dwg, t, strips, reg, basis) -> None:
-    """A strip footing type in section: the strip on its blinding, the wall on it, the bars across and along."""
-    s = strips[0]
+def _beam_detail(dwg, t: str, beams: list, reg, basis) -> None:
+    """A ground beam type in section: the concrete on its blinding, the top and bottom bars, the link; its labels,
+    and its title with the beams it covers."""
+    gb = beams[0]
+    k = dwg.scale
     c = basis.cover_foundation
-    B, h = s.B, s.h
-    dtr, st = s.trans
-    nl, dl = s.long
-    length = sum(x.length for x in strips)
-    b_tr = reg.add(f"{t} strips", dtr, "00", {"A": up25(B - 2 * c)}, 1, int(length // st) + len(strips))
-    b_l = reg.add(f"{t} strips", dl, "00", {"A": up25(min(length, 11500))}, 1, nl * max(1, math.ceil(length / 11500)))
-    Wd = B + 2200 + 3300
-    Hd = BLINDING + h + 1500 + 800
-    v = dwg.place(Wd, Hd + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 1900.0, 450.0
-    top = oy + BLINDING + h
-    v.rect(ox - 100, oy, ox + B + 100, oy + BLINDING, "S-DETL-CONC-HIDN")
-    outline = [(ox, oy + BLINDING), (ox + B, oy + BLINDING), (ox + B, top), (ox, top)]
-    v.hatch_concrete(outline)
-    v.pline(outline, closed=True)
-    xw0, xw1 = ox + B / 2 - 112.5, ox + B / 2 + 112.5
-    v.pline([(xw0, top), (xw0, top + 1500), (xw1, top + 1500), (xw1, top)])
-    v.text("225 BLOCKWALL", xw1 + 80, top + 1200, 2.0, TextEntityAlignment.MIDDLE_LEFT)
-    yb = oy + BLINDING + c
-    v.line((ox + c, yb + dtr / 2), (ox + B - c, yb + dtr / 2), "S-DETL-REIN")
-    for k in range(nl):
-        x = ox + c + dl / 2 + k * (B - 2 * c - dl) / max(nl - 1, 1)
-        v.circle((x, yb + dtr + dl / 2), dl / 2)
-    v.leader((ox + B * 0.3, yb + dtr / 2), (ox + B + 450, oy - 250), callout(int(1000 // st), b_tr, st, "B1") + " PER m")
-    v.leader((ox + c + dl / 2, yb + dtr + dl / 2), (ox + B + 450, top + 300), f"{nl}Y{dl} ALONG ({b_l.mark})")
-    v.dim((ox, oy + BLINDING), (ox + B, oy + BLINDING), -380)
-    v.dim((ox, oy + BLINDING), (ox, top), -300, vertical=True)
-    _levels(v, ox, oy, top, B, h, basis)
-    v.title(f"STRIP FOOTING TYPE {t}: SECTION ({len(strips)} NO., {length / 1000:.1f} m)", "SCALE 1:50 (A3)", Wd)
+    b, h = gb.width, gb.h
+    (nt, dt), (nb, db_) = gb.top, gb.bottom
+    dl, sl = gb.links
+    total = sum(x.length for x in beams)
+    run = max(x.length for x in beams)
+    an = anchorage(max(dt, db_), basis.fcu)
+    bt = reg.add(f"{t} top", dt, "00", {"A": up25(min(run + 2 * an, 11500))}, len(beams), nt, note="T")
+    bb = reg.add(f"{t} bottom", db_, "00", {"A": up25(min(run + 2 * an, 11500))}, len(beams), nb)
+    bl = reg.add(f"{t} links", dl, "51", {"A": b - 2 * c, "B": h - 2 * c}, 1, int(total // sl) + len(beams), kind="R")
+    W = b + 2400
+    H = BLINDING + h + 16 * k
+    v = dwg.place(W, H, DETAIL_SCALE)
+    ox, oy = 600.0, 10 * k
+    v.rect(ox - 75, oy, ox + b + 75, oy + BLINDING, "Concrete")
+    v.rect(ox, oy + BLINDING, ox + b, oy + BLINDING + h, "Concrete")
+    y0, y1 = oy + BLINDING + c, oy + BLINDING + h - c
+    v.d.msp.add_lwpolyline([v.p(ox + c, y0), v.p(ox + b - c, y0), v.p(ox + b - c, y1), v.p(ox + c, y1)], close=True,
+                           dxfattribs={"layer": "Link Line", "color": 3})
+    for n_, d_, y_ in ((nt, dt, y1 - dl - dt / 2), (nb, db_, y0 + dl + db_ / 2)):
+        for i in range(n_):
+            x = ox + c + dl + d_ / 2 + i * (b - 2 * c - 2 * dl - d_) / max(n_ - 1, 1)
+            v.circle((x, y_), d_ / 2, "BAR", fill=True)
+    _t(v, label(nt, bt, 0, "T"), ox + b + 250, y1 - dt, LABEL)
+    _t(v, label(nb, bb, 0, "B"), ox + b + 250, y0, LABEL)
+    _t(v, f"R{dl}-{bl.mark}-{sl} LINKS", ox + b + 250, (y0 + y1) / 2, LABEL)
+    _dim(v, (ox, oy + BLINDING), (ox + b, oy + BLINDING), -3 * k)
+    _dim(v, (ox, oy + BLINDING), (ox, oy + BLINDING + h), -3 * k, vertical=True)
+    kind = "STRAP BEAM" if gb.kind == "strap" else "GROUND BEAM"
+    _t(v, f"{kind} {t},", ox + b / 2 + 500, 4.5 * k, TITLE * 0.8, TextEntityAlignment.BOTTOM_CENTER, layer="text", style="Arial_1")
+    _t(v, f"{len(beams)} No thus" + (", on 50 compressible board" if gb.kind == "strap" else ""), ox + b / 2 + 500, 1.0 * k,
+       TITLE * 0.65, TextEntityAlignment.BOTTOM_CENTER, layer="text", style="Arial_1")
 
 
 # --- the raft ---------------------------------------------------------------------------------------------------------------
 
 def _raft_detail(dwg, raft, pads, reg, basis) -> None:
-    """A typical section through the raft at a column: the slab on its blinding, the bottom mesh (tension under the
-    columns) and the top mesh (tension in the spans), the column on it with its starters."""
+    """A typical section through the raft at a column (thickened under it where designed so): the bottom mesh
+    (tension under the columns), the top mesh (tension in the spans), the column stub."""
+    k = dwg.scale
     c = basis.cover_foundation
     db, sb = raft.bottom
     dt, st = raft.top
     Lx, Ly = raft.x1 - raft.x0, raft.y1 - raft.y0
-    for layer, (dia, sp) in (("B1", raft.bottom), ("B2", raft.bottom), ("T1", raft.top), ("T2", raft.top)):
-        span, across = (Lx, Ly) if layer in ("B1", "T1") else (Ly, Lx)
-        reg.add(f"raft {layer}", dia, "00", {"A": up25(min(span - 2 * c, 11500))}, 1,
-                (int((across - 2 * c) // sp) + 1) * max(1, math.ceil((span - 2 * c) / 11500)))
+    marks = {}
+    for layer, (dia, sp) in (("B", raft.bottom), ("T", raft.top)):
+        for way, span, across in (("x", Lx, Ly), ("y", Ly, Lx)):
+            lines = int(math.ceil((across - 2 * c) / sp - 1e-9)) + 1
+            for a, b in lapped_lengths(0.0, span - 2 * c, dia, basis.fcu):    # stock lengths lapped a full lap
+                bar = reg.add(f"raft {layer} along {way}", dia, "00", {"A": up25(b - a)}, 1, lines,
+                              note="T" if layer == "T" else "")
+                marks.setdefault(layer, bar)
+    if raft.drop:
+        dd, sd = raft.drop_bars
+        nd = int((raft.drop - 2 * c) // sd) + 1
+        marks["D"] = reg.add("raft thickenings", dd, "00", {"A": up25(raft.drop - 2 * c)}, len(pads), 2 * nd)
     h = raft.h
-    B = 3000.0
+    hd = raft.drop_h or h
+    B = 3600.0
+    W = B + 4000
+    H = BLINDING + hd + STUB + 16 * k
+    v = dwg.place(W, H, DETAIL_SCALE)
+    ox, oy = 300.0, 10 * k
+    top_ = oy + BLINDING + hd
+    xc = ox + B / 2
+    D = min(raft.drop, B - 600) if raft.drop else 0
+    bot_raft = top_ - h
+    outline = [(ox, bot_raft), (xc - D / 2, bot_raft), (xc - D / 2, top_ - hd), (xc + D / 2, top_ - hd), (xc + D / 2, bot_raft),
+               (ox + B, bot_raft)] if D else [(ox, bot_raft), (ox + B, bot_raft)]
+    v.pline(outline, "Concrete")
+    v.line((ox, top_), (ox + B, top_), "Concrete")
+    v.rect(ox - 75 if not D else xc - D / 2 - 75, top_ - hd - BLINDING, ox + B + 75 if not D else xc + D / 2 + 75, top_ - hd,
+           "Concrete")
+    _break_v(v, ox, bot_raft, top_)
+    _break_v(v, ox + B, bot_raft, top_)
+    v.d.msp.add_line(v.p(ox, bot_raft + c), v.p(ox + B, bot_raft + c), dxfattribs={"layer": "BAR", "color": 1})
+    v.d.msp.add_line(v.p(ox, top_ - c), v.p(ox + B, top_ - c), dxfattribs={"layer": "BAR", "color": 3})
+    if D:
+        v.d.msp.add_line(v.p(xc - D / 2 + c, top_ - hd + c), v.p(xc + D / 2 - c, top_ - hd + c), dxfattribs={"layer": "BAR", "color": 1})
+        _t(v, f"Y{raft.drop_bars[0]}-{marks['D'].mark}-{raft.drop_bars[1]}B EACH WAY (THICKENING)", xc + D / 2 + 300,
+           top_ - hd + c, LABEL)
     p = max(pads, key=lambda q: q.nu)
-    Wd = B + 2200 + 3300
-    Hd = BLINDING + h + KICKER + 1200 + 1000
-    v = dwg.place(Wd, Hd + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 1900.0, 450.0
-    top = oy + BLINDING + h
-    v.rect(ox - 100, oy, ox + B + 100, oy + BLINDING, "S-DETL-CONC-HIDN")
-    outline = [(ox, oy + BLINDING), (ox + B, oy + BLINDING), (ox + B, top), (ox, top)]
-    v.hatch_concrete(outline)
-    v.pline(outline, closed=True)
-    yb = oy + BLINDING + c
-    v.line((ox, yb + db / 2), (ox + B, yb + db / 2), "S-DETL-REIN")
-    v.line((ox, top - c - dt / 2), (ox + B, top - c - dt / 2), "S-DETL-REIN")
-    for k in range(int(B // sb)):
-        v.circle((ox + 50 + k * sb, yb + db + db / 2), db / 2)
-    for k in range(int(B // st)):
-        v.circle((ox + 50 + k * st, top - c - dt - dt / 2), dt / 2)
-    _starters(v, p, top, yb, db, basis, ox, B, h, c)
-    v.leader((ox + B * 0.25, yb + db / 2), (ox + B + 450, oy - 250), f"Y{db} AT {sb} EACH WAY BOTTOM (B1, B2)")
-    v.leader((ox + B * 0.2, top - c - dt / 2), (ox + B + 450, top + 700), f"Y{dt} AT {st} EACH WAY TOP (T1, T2)")
-    v.dim((ox, oy + BLINDING), (ox, top), -300, vertical=True)
-    _levels(v, ox, oy, top, B, h, basis)
-    v.title(f"RAFT {h} THICK: TYPICAL SECTION AT A COLUMN", "SCALE 1:50 (A3)", Wd)
+    cb = p.col[0]
+    v.line((xc - cb / 2, top_), (xc - cb / 2, top_ + STUB), "Concrete")
+    v.line((xc + cb / 2, top_), (xc + cb / 2, top_ + STUB), "Concrete")
+    _break(v, xc, top_ + STUB, cb)
+    _t(v, f"Y{db}-{marks['B'].mark}-{sb}B EACH WAY", ox + B + 300, bot_raft + c, LABEL)
+    _t(v, f"Y{dt}-{marks['T'].mark}-{st}T EACH WAY", ox + B + 300, top_ - c, LABEL, colour=3)
+    for i, txt in enumerate(("see column", "details for", "starter bars")):
+        _t(v, txt, xc + cb / 2 + 0.6 * k, top_ + STUB - 1.2 * k - i * 1.35 * NOTE, NOTE)
+    _dim(v, (ox + B, bot_raft), (ox + B, top_), 3 * k, vertical=True)
+    if D:
+        _dim(v, (xc - D / 2, top_ - hd), (xc + D / 2, top_ - hd), -3 * k)
+        _dim(v, (xc + D / 2, top_ - hd), (xc + D / 2, top_), 3 * k, vertical=True)
+    _t(v, f"RAFT {h} THICK{f', {hd} UNDER THE COLUMNS' if D else ''}: TYPICAL SECTION", ox + B / 2, 4.5 * k, TITLE * 0.8,
+       TextEntityAlignment.BOTTOM_CENTER, layer="text", style="Arial_1")
 
 
 # --- pile caps --------------------------------------------------------------------------------------------------------------
 
 def _cap_detail(dwg, t, caps, reg, basis) -> None:
+    """A pile cap type in plan (the piles, the column, the bars each way) and in section (the piles 75 mm into the
+    cap, the U-bars, the column stub)."""
     cp = caps[0]
     c = basis.cover_foundation
+    k = dwg.scale
     phi = basis.pile_dia
     L, W = cp.x1 - cp.x0, cp.y1 - cp.y0
     dia, s = cp.bars
-    nx = int((W - 2 * c) // s) + 1
-    ny = int((L - 2 * c) // s) + 1
+    nx = int(math.ceil((W - 2 * c) / s - 1e-9)) + 1
+    ny = int(math.ceil((L - 2 * c) / s - 1e-9)) + 1
     leg = cp.h - 2 * c
-    b1 = reg.add(f"{t} ({len(caps)} no.)", dia, "21", {"A": leg, "B": up25(L - 2 * c), "C": leg}, len(caps), nx)
-    b2 = reg.add(f"{t} ({len(caps)} no.) ", dia, "21", {"A": leg, "B": up25(W - 2 * c), "C": leg}, len(caps), ny)
-    # plan
-    v = dwg.place(L + 2600, W + 900 + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 300.0, 450.0
-    v.rect(ox, oy, ox + L, oy + W)
-    for px, py in cp.piles:
-        v.circle((ox + px - cp.x0, oy + py - cp.y0), phi / 2, "S-DETL-CONC-HIDN", fill=False)
+    b1 = reg.add(f"{t}", dia, "21", {"A": leg, "B": L - 2 * c, "C": leg}, len(caps), nx)
+    b2 = reg.add(f"{t}", dia, "21", {"A": leg, "B": W - 2 * c, "C": leg}, len(caps), ny)
     p = cp.pads[0]
-    cb, ch = p.col
-    mx, my = ox + p.x - cp.x0, oy + p.y - cp.y0
-    v.rect(mx - cb / 2, my - ch / 2, mx + cb / 2, my + ch / 2, "S-DETL-SECT")
-    for k in range(nx):
-        v.line((ox + c, oy + c + dia / 2 + k * s), (ox + L - c, oy + c + dia / 2 + k * s), "S-DETL-REIN")
-    for k in range(ny):
-        v.line((ox + c + dia / 2 + k * s, oy + c), (ox + c + dia / 2 + k * s, oy + W - c), "S-DETL-REIN")
-    v.leader((ox + L - c - 100, oy + c + dia / 2 + s), (ox + L + 250, oy + W * 0.35), callout(nx, b1, s, "B1"))
-    v.leader((ox + c + dia / 2 + s, oy + W - c - 100), (ox + L + 250, oy + W * 0.75), callout(ny, b2, s, "B2"))
-    v.dim((ox, oy), (ox + L, oy), -260)
-    v.dim((ox, oy), (ox, oy + W), -260, vertical=True)
-    v.title(f"PILE CAP TYPE {t} ({cp.n} PILE{'S' if cp.n > 1 else ''}): PLAN", "SCALE 1:50 (A3)", L + 2600)
-    # section
-    h = cp.h
-    Wd = L + 2200 + 3300
-    Hd = BLINDING + h + 1500 + KICKER + 1200 + 600
-    v = dwg.place(Wd, Hd + 16 * 25, 25)
-    v.oy += 16 * 25
-    ox, oy = 1900.0, 450.0 + 1500
-    top = oy + BLINDING + h
-    v.rect(ox - 100, oy, ox + L + 100, oy + BLINDING, "S-DETL-CONC-HIDN")
-    outline = [(ox, oy + BLINDING), (ox + L, oy + BLINDING), (ox + L, top), (ox, top)]
-    v.hatch_concrete(outline)
-    v.pline(outline, closed=True)
-    xs_ = sorted({round(px - cp.x0) for px, _py in cp.piles})
-    for xp in xs_:
-        v.pline([(ox + xp - phi / 2, oy + BLINDING + 75), (ox + xp - phi / 2, oy - 1500), (ox + xp + phi / 2, oy - 1500),
-                 (ox + xp + phi / 2, oy + BLINDING + 75)], "S-DETL-CONC-HIDN")
-    yb = oy + BLINDING + 75 + c
-    v.pline([(ox + c, top - c), (ox + c, yb), (ox + L - c, yb), (ox + L - c, top - c)], "S-DETL-REIN")
-    _starters(v, p, top, yb, dia, basis, ox, L, h, c)
-    v.leader((ox + L * 0.3, yb), (ox + L + 450, oy - 250), callout(nx, b1, s, "B1"))
-    v.text("PILES: SEE NOTES (75 mm INTO THE CAP)", ox + L + 450, oy - 900, 2.0, TextEntityAlignment.MIDDLE_LEFT)
-    v.dim((ox, oy + BLINDING), (ox + L, oy + BLINDING), -380)
-    v.dim((ox, oy + BLINDING), (ox, top), -300, vertical=True)
-    _levels(v, ox, oy, top, L, h, basis)
-    v.title(f"PILE CAP TYPE {t}: SECTION", "SCALE 1:50 (A3)", Wd)
+    cols = [(p.x - cp.x0, p.y - cp.y0, p.col[0], p.col[1])]
+    v, ox, oy = _footing(dwg, f"PILE CAP {t[2:]}, {cp.n} PILE{'S' if cp.n > 1 else ''}", f"{len(caps)} No thus", L, W, cp.h,
+                         cols, (b1, nx, s), (b2, ny, s), basis)
+    for px, py in cp.piles:                              # the piles under it, dashed
+        v.d.msp.add_circle(v.p(ox + px - cp.x0, oy + py - cp.y0), phi / 2, dxfattribs={"layer": "FOOTING OUTLINE", "color": 6})
 
 
-# --- the schedule -----------------------------------------------------------------------------------------------------------
+# --- the quantity table -----------------------------------------------------------------------------------------------------
 
-def _type_schedule(dwg, fd) -> None:
-    heads = ("TYPE", "NO.", "SIZE (mm)", "DEPTH (mm)", "BARS", "UNDER", "PRESSURE / LOAD")
-    widths = (16, 12, 34, 22, 52, 110, 34)
-    rows = []
-    types: dict = {}
-    for p in fd.pads:
-        if p.kind == "pad":
-            types.setdefault(p.type, []).append(p)
-    for t in sorted(types, key=lambda s: int(s[1:])):
-        ps = types[t]
-        p = ps[0]
-        refs = ", ".join(x.ref for x in ps)
-        rows.append((t, len(ps), f"{p.B} x {p.B}", p.h, f"Y{p.dia} at {p.spacing} each way",
-                     refs[:70] + ("…" if len(refs) > 70 else ""), f"{max(x.p_serv for x in ps):.0f} kN/m²"))
-    for cf in fd.combined:
-        bars = f"B Y{cf.bottom[0]}@{cf.bottom[1]} / Y{cf.trans[0]}@{cf.trans[1]}" + (f", T Y{cf.top[0]}@{cf.top[1]}" if cf.top else "")
-        rows.append((cf.name, 1, f"{cf.Lx:.0f} x {cf.Ly:.0f}", cf.h, bars, ", ".join(p.ref for p in cf.pads),
-                     f"{cf.p_serv:.0f} kN/m²"))
-    stypes: dict = {}
-    for s in fd.strips:
-        stypes.setdefault(s.type, []).append(s)
-    for t in sorted(stypes, key=lambda q: int(q[2:])):
-        s = stypes[t][0]
-        rows.append((t, len(stypes[t]), f"{s.B} WIDE", s.h, f"Y{s.trans[0]}@{s.trans[1]}, {s.long[0]}Y{s.long[1]} along",
-                     f"walls, {sum(x.length for x in stypes[t]) / 1000:.1f} m", f"{s.p_serv:.0f} kN/m²"))
-    if fd.raft:
-        r = fd.raft
-        rows.append(("RAFT", 1, f"{r.x1 - r.x0:.0f} x {r.y1 - r.y0:.0f}", r.h,
-                     f"B Y{r.bottom[0]}@{r.bottom[1]}, T Y{r.top[0]}@{r.top[1]} each way", "the whole building",
-                     f"{r.p_serv:.0f} kN/m²"))
-    ctypes: dict = {}
-    for c in fd.caps:
-        ctypes.setdefault(c.type, []).append(c)
-    for t in sorted(ctypes, key=lambda q: int(q[2:])):
-        c = ctypes[t][0]
-        refs = ", ".join(x.pads[0].ref for x in ctypes[t])
-        rows.append((t, len(ctypes[t]), f"{c.x1 - c.x0:.0f} x {c.y1 - c.y0:.0f}", c.h,
-                     f"{c.n} pile{'s' if c.n > 1 else ''}; Y{c.bars[0]}@{c.bars[1]}", refs[:70] + ("…" if len(refs) > 70 else ""),
-                     f"{max(sum(p.gk + p.qk for p in x.pads) for x in ctypes[t]):.0f} kN"))
+QCOLS = (("NO", 11.0), ("SIZE", 11.0), ("QUA", 11.0), ("LENGTH (mm)", 23.0), ("TOTAL", 21.0), ("FORM", 29.0))
+QROW = 5.3
+QHEAD = 6.0
+QTITLE = 5.0
+
+
+def quantity_table(dwg, reg, title: str) -> None:
+    """The office's "PAD FOOTINGS QUANTITY": NO, SIZE, QUA, LENGTH (mm), TOTAL (m), FORM (the bar's shape with its
+    lengths); then SIZE, UNIT WEIGHT (Kg/m), LENGTH (m), T.WEIGHT (Kg) for each size, and the total weight."""
     s = dwg.scale
-    W = sum(widths) * s
-    row_h = 6 * s
-    H = (len(rows) + 2) * row_h + 12 * s
-    v = dwg.place(W, H, dwg.scale)
-    top = H - 10 * s
-    v.text("SCHEDULE OF FOOTINGS", W / 2, top + 5 * s, 4.0)
-    y = top
-    for k, row in enumerate([heads] + rows):
-        x = 0.0
-        for val, w in zip(row, widths):
-            v.text(str(val), x + w * s / 2, y - row_h / 2, 2.2 if k else 2.0)
-            x += w * s
-        v.line((0, y - row_h), (W, y - row_h), "S-DETL-TTLB-THIN")
-        y -= row_h
-    v.rect(0, y, W, top, "S-DETL-TTLB")
+    W = sum(w for _n, w in QCOLS)
+    sizes = sorted({b.dia for b in reg.bars})
+    rows = reg.bars
+    Ht = QTITLE + 2.0 + QHEAD + QROW * len(rows) + QROW * (len(sizes) + 2)
+    v = dwg.place((W + 1.2) * s, (Ht + 1.2) * s, dwg.scale)
+    T = lambda y: (Ht + 0.6 - y) * s                    # noqa: E731 - y down from the top, printed mm
+    L = lambda x: (x + 0.6) * s                         # noqa: E731
+    tl = "Quantity Table Line"
+    v.rect(0, 0, (W + 1.2) * s, (Ht + 1.2) * s, tl)
+    v.rect(L(0), T(Ht), L(W), T(0), tl)
+
+    def put(text, x, y, align=TextEntityAlignment.MIDDLE_CENTER, layer="Quantity Table Text", h=2.4, colour=7):
+        v.text(text, L(x), T(y), h, align, layer, style=layer, colour=colour)
+    put(title, W / 2, QTITLE / 2, layer="Quantity Table Title", h=3.2, colour=1)
+    v.line((L(0), T(QTITLE)), (L(W), T(QTITLE)), tl)
+    v.line((L(0), T(QTITLE + 2.0)), (L(W), T(QTITLE + 2.0)), tl)
+    y = QTITLE + 2.0
     x = 0.0
-    for w in widths[:-1]:
-        x += w * s
-        v.line((x, y), (x, top), "S-DETL-TTLB-THIN")
+    for name, w in QCOLS:
+        put(name, x + w / 2, y + QHEAD / 2, layer="Quantity Table Header")
+        x += w
+    y += QHEAD
+    v.line((L(0), T(y)), (L(W), T(y)), tl)
+    totals = {d: 0.0 for d in sizes}
+    for b in rows:
+        mid = y + QROW / 2
+        total = b.total * b.length / 1000.0
+        totals[b.dia] += total
+        x = 0.0
+        for (name, w), val in zip(QCOLS, (str(int(b.mark)), str(b.dia), str(b.total), str(b.length), f"{total:.2f}")):
+            put(val, x + w - 1.5, mid, TextEntityAlignment.MIDDLE_RIGHT)
+            x += w
+        _form(v, b, L(x + 2.0), L(x + QCOLS[-1][1] - 2.0), T(mid), s)
+        y += QROW
+        v.line((L(0), T(y)), (L(W), T(y)), tl)
+    y_body = y
+    x = 0.0
+    for _name, w in QCOLS[:-1]:
+        x += w
+        v.line((L(x), T(QTITLE + 2.0)), (L(x), T(y_body)), tl)
+    # the summary: SIZE | UNIT WEIGHT (Kg/m) | LENGTH (m) | T.WEIGHT (Kg)
+    c1, c2, c3 = QCOLS[0][1], sum(w for _n, w in QCOLS[:4]), sum(w for _n, w in QCOLS[:5])
+    put("SIZE", c1 / 2, y + QROW / 2)
+    put("UNIT WEIGHT (Kg/m)", (c1 + c2) / 2, y + QROW / 2)
+    put("LENGTH (m)", (c2 + c3) / 2, y + QROW / 2)
+    put("T.WEIGHT (Kg)", (c3 + W) / 2, y + QROW / 2)
+    y += QROW
+    v.line((L(0), T(y)), (L(W), T(y)), tl)
+    weight = 0.0
+    for d in sizes:
+        unit = UNIT_WEIGHT.get(d, round(0.00617 * d * d, 3))
+        wt = totals[d] * unit
+        weight += wt
+        mid = y + QROW / 2
+        put(f"Y{d}", c1 - 1.5, mid, TextEntityAlignment.MIDDLE_RIGHT)
+        put(f"{unit:.3f}", c2 - 1.5, mid, TextEntityAlignment.MIDDLE_RIGHT)
+        put(f"{totals[d]:.2f}", c3 - 1.5, mid, TextEntityAlignment.MIDDLE_RIGHT)
+        put(f"{wt:.2f}", W - 1.5, mid, TextEntityAlignment.MIDDLE_RIGHT)
+        y += QROW
+        v.line((L(0), T(y)), (L(W), T(y)), tl)
+    put("T.WEIGHT (Kg)", (c2 + c3) / 2, y + QROW / 2)
+    put(f"{weight:.2f}", W - 1.5, y + QROW / 2, TextEntityAlignment.MIDDLE_RIGHT)
+    y += QROW
+    for xx in (c1, c2, c3):
+        v.line((L(xx), T(y_body)), (L(xx), T(y)), tl)
+
+
+def _form(v, b, xa, xb, ym, s) -> None:
+    """The bar's shape in the FORM column with its lengths: a U (legs up) as the office draws its pad bars, a
+    straight bar, or a link."""
+    lay = "Quantity Table Rebar Line"
+    A, B_, C = b.dims.get("A", 0), b.dims.get("B", 0), b.dims.get("C", 0)
+    small = 1.3
+    y = ym - 0.9 * s
+    w = xb - xa
+    x0, x1 = xa + 0.18 * w, xb - 0.18 * w
+
+    def t(val, x, yy, al):
+        v.text(str(val), x, yy, small, al, "Section Small Text", style="Section Small Text", colour=7)
+    if b.shape == "21":
+        v.pline([(x0, y + 1.2 * s), (x0, y), (x1, y), (x1, y + 1.2 * s)], lay)
+        t(A, x0 - 0.5 * s, y + 0.3 * s, TextEntityAlignment.MIDDLE_RIGHT)
+        t(B_, (x0 + x1) / 2, y + 0.5 * s, TextEntityAlignment.BOTTOM_CENTER)
+        t(C, x1 + 0.5 * s, y + 0.3 * s, TextEntityAlignment.MIDDLE_LEFT)
+    elif b.shape == "51":
+        v.pline([(x0, y - 0.2 * s), (x1, y - 0.2 * s), (x1, y + 1.6 * s), (x0, y + 1.6 * s), (x0, y - 0.2 * s)], lay)
+        t(A, (x0 + x1) / 2, y + 1.8 * s, TextEntityAlignment.BOTTOM_CENTER)
+        t(B_, x1 + 0.5 * s, y + 0.7 * s, TextEntityAlignment.MIDDLE_LEFT)
+    else:
+        v.line((x0, y + 0.3 * s), (x1, y + 0.3 * s), lay)
+        t(A or b.length, (x0 + x1) / 2, y + 0.7 * s, TextEntityAlignment.BOTTOM_CENTER)
+    _ = C

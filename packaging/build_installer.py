@@ -229,10 +229,60 @@ SourceFiles0={src}\\
     return final
 
 
+TIMESTAMP = os.environ.get("ORACLE_SIGN_TIMESTAMP", "http://timestamp.digicert.com")
+
+
+def _signtool() -> Path | None:
+    """signtool.exe: ORACLE_SIGNTOOL, else the newest in the Windows SDK (Windows Kits\\10\\bin\\<version>\\x64)."""
+    given = os.environ.get("ORACLE_SIGNTOOL")
+    if given:
+        return Path(given) if Path(given).exists() else None
+    kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "bin"
+    found = sorted(kits.glob("10.*/x64/signtool.exe")) if kits.exists() else []
+    return found[-1] if found else None
+
+
+def sign(exe: Path) -> bool:
+    """Signs OracleSetup.exe with the office's code-signing certificate, when one is set up, so Windows shows the
+    office as its publisher instead of "Unknown publisher" (see packaging/README.md, "Signing"). The certificate
+    comes from the environment, never from this file:
+      ORACLE_SIGN_PFX (+ ORACLE_SIGN_PASSWORD)     a .pfx file (an OV certificate);
+      ORACLE_SIGN_THUMBPRINT                       a certificate in the Windows store or on a USB token (OV or EV);
+      ORACLE_SIGN_DLIB + ORACLE_SIGN_METADATA      Azure Trusted Signing (its dlib and metadata.json).
+    Returns whether it was signed. Unsigned is not an error: the setup still works, with the warning."""
+    pfx, thumb = os.environ.get("ORACLE_SIGN_PFX"), os.environ.get("ORACLE_SIGN_THUMBPRINT")
+    dlib, meta = os.environ.get("ORACLE_SIGN_DLIB"), os.environ.get("ORACLE_SIGN_METADATA")
+    if not (pfx or thumb or (dlib and meta)):
+        say("Not signed: no code-signing certificate is set up, so Windows will say \"Windows protected your PC\" "
+            "(More info > Run anyway). See packaging/README.md, Signing.")
+        return False
+    tool = _signtool()
+    if tool is None:
+        raise SystemExit("A certificate is set up but signtool.exe was not found: install the Windows SDK's signing "
+                         "tools, or set ORACLE_SIGNTOOL to signtool.exe.")
+    cmd = [str(tool), "sign", "/fd", "SHA256", "/td", "SHA256", "/tr", TIMESTAMP, "/d", "Oracle Studio"]
+    if dlib and meta:
+        cmd += ["/dlib", dlib, "/dmdf", meta]
+    elif pfx:
+        cmd += ["/f", pfx] + (["/p", os.environ["ORACLE_SIGN_PASSWORD"]] if os.environ.get("ORACLE_SIGN_PASSWORD") else [])
+    else:
+        cmd += ["/sha1", thumb]
+    say("Signing OracleSetup.exe")
+    if subprocess.run(cmd + [str(exe)]).returncode != 0:
+        raise SystemExit("signtool could not sign OracleSetup.exe (see its message above).")
+    if subprocess.run([str(tool), "verify", "/pa", str(exe)]).returncode != 0:
+        raise SystemExit("OracleSetup.exe was signed but the signature does not verify.")
+    return True
+
+
 def main() -> None:
+    if "--sign-only" in sys.argv:                          # OracleSetup.exe is made: sign it
+        sign(DIST / "OracleSetup.exe")
+        return
     if "--wrap-only" in sys.argv:                          # the payload is built: make OracleSetup.exe again
         ver = (STAGE / "VERSION.txt").read_text(encoding="ascii").strip()
         setup = make_setup(BUILD / "payload.zip", ver)
+        sign(setup)
         say(f"Done: {setup} ({setup.stat().st_size / 1e6:.0f} MB), version {ver}")
         return
     if BUILD.exists():
@@ -248,6 +298,7 @@ def main() -> None:
     ver = version()
     payload = make_payload(ver)
     setup = make_setup(payload, ver)
+    sign(setup)
     say(f"Done: {setup} ({setup.stat().st_size / 1e6:.0f} MB), version {ver}")
 
 

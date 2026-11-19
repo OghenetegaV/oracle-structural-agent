@@ -315,7 +315,8 @@ def import_levels(project) -> dict:
         kinds = [o["kind"] for o in ga.openings.values()]
         report["levels"].append({"name": lv.ga.name, "columns": len(ga.columns), "beam_segments": len(ga.beams),
                                  "slab_bays": len(ga.slabs), "void_bays": kinds.count("void"), "stair_bays": kinds.count("stair"),
-                                 "unlabelled_areas": unlabelled, "off_grid": [o[4] for o in off_beams]})
+                                 "unlabelled_areas": unlabelled, "off_grid": [o[4] for o in off_beams],
+                                 "off_grid_lines": [o[:4] for o in off_beams]})
         report["off_grid_columns"] += off
         report["off_grid_beams"] += off_b
     project._facts = {}                         # stairs marked only by text now count as stair zones

@@ -23,6 +23,8 @@ Status:
 
 from __future__ import annotations
 
+from typing import Optional
+
 import math
 from dataclasses import dataclass, field
 
@@ -143,12 +145,14 @@ def _signature(part, cols, g, orient, mat) -> tuple:
     return min(fwd, rev, key=repr)
 
 
-def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") -> dict:
+def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201", levels: Optional[list] = None) -> dict:
     """The beam drawing in the office's house style (oracle.studio.detailing.style, from its beam sample): the sheet
     title, then for each floor its title, a row of the beams' cross-sections, an elevation of every beam (identical
-    beams drawn once, "2 NO. THUS"), and the floor's BEAM ELEVATIONS QUANTITY TAKE OFF."""
+    beams drawn once, "2 NO. THUS"), and the floor's BEAM ELEVATIONS QUANTITY TAKE OFF. `levels`: the levels to
+    draw (the office issues one beam drawing per floor), all of them by default."""
     mat = basis.materials()
-    dwg = Drawing("Beam reinforcement detail", project.sheet.source.stem, number, info=getattr(project, "info", None),
+    floor = project.levels[levels[0]].ga.name if levels and len(levels) == 1 else ""
+    dwg = Drawing(f"{floor} beam reinforcement detail".strip().capitalize(), project.sheet.source.stem, number, info=getattr(project, "info", None),
                   scale=50, scale_text="1:50 AT A1", notes=general_notes(basis, [
                       "Beams: top bars over the supports extend 0.25 x clear span beyond the support face; the top corner "
                       "bars between them are lapped onto them; bottom bars overlap at interior supports and are turned up "
@@ -169,6 +173,8 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
     dwg.break_row()
     csv_reg = Register()
     for k, lvr in enumerate(results["levels"]):
+        if levels is not None and k not in levels:
+            continue
         cols = {c["ref"]: c for c in analysis[k]["columns"]}
         slabs = {tuple(c_): int(s_.get("thickness") or 150) for s_ in analysis[k].get("slabs", []) for c_ in s_["bays"]}
         prefix = _level_prefix(project.levels[k].ga.name)
@@ -219,9 +225,9 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201") 
         for d, kg in reg.total_mass().items():
             mass[d] = round(mass.get(d, 0.0) + kg, 1)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{number} Beam details.dxf"
+    path = out_dir / f"{number} {floor + ' ' if floor else ''}Beam details.dxf"
     dwg.finish(path)
-    csv = write_csv(csv_reg, out_dir / f"{number} Beam bar schedule.csv")
+    csv = write_csv(csv_reg, out_dir / f"{number} {floor + ' ' if floor else ''}Beam bar schedule.csv")
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": total_bars, "mass": mass, "notes": notes}
 
 

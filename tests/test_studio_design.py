@@ -116,17 +116,18 @@ class BS8110Design(unittest.TestCase):
     def test_links_at_150_only_where_the_engineer_allows_it(self):
         from oracle.studio.design import _beam_question
         args = (7425, 350, 900, 150, 250, 300, 320)
-        r = bs.design_beam(*args, self.m, continuous=True)
+        m = self.m
+        r = bs.design_beam(*args, m, continuous=True)
         self.assertFalse(r.ok)
         self.assertIsNone(r.suggest)                                         # nothing standard works at 175
         beam = {"id": "1B8", "from": "A/1", "to": "A/2", "span": 7425, "section": [350, 900], "continuous": True}
-        q = _beam_question(beam, r, args[3:], self.m, allowed=False, dismissed=False)
+        q = _beam_question(beam, r, args[3:], m, allowed=False, dismissed=False)
         self.assertEqual([o["id"] for o in q["options"]], ["allow150", "ga", "leave"])
         allow = q["options"][0]
-        ok = bs.design_beam(7425, *allow["section"], 150, 250, 300, 320, self.m, continuous=True, link_min=150)
+        ok = bs.design_beam(7425, *allow["section"], 150, 250, 300, 320, m, continuous=True, link_min=150)
         self.assertTrue(ok.ok)
         self.assertEqual(ok.links[1], 150)
-        self.assertIsNone(_beam_question(beam, r, args[3:], self.m, allowed=False, dismissed=True))   # "leave" sticks
+        self.assertIsNone(_beam_question(beam, r, args[3:], m, allowed=False, dismissed=True))   # "leave" sticks
 
     def test_standard_sizes(self):
         sizes = bs.column_sizes()

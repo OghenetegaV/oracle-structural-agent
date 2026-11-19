@@ -58,7 +58,7 @@ def area(dia: float) -> float:
 class Materials:
     fcu: float = 25.0           # N/mm²
     fy: float = 460.0           # main bars
-    fyv: float = 250.0          # links (mild steel, as common in Nigeria)
+    fyv: float = 250.0          # links: the office's R10 (mild steel)
     cover_beam: float = 25.0    # nominal cover to links, mm
     cover_column: float = 40.0
     cover_slab: float = 20.0
@@ -136,10 +136,12 @@ def flexure(M: float, b: float, d: float, fcu: float, fy: float, d2: float = 50.
     return {"K": K, "z": z, "As": As, "As2": As2, "doubly": True}
 
 
-def vc_table38(As: float, b: float, d: float, fcu: float) -> float:
-    """Design concrete shear stress, Table 3.8 (γm = 1.25), fcu capped at 40."""
+def vc_table38(As: float, b: float, d: float, fcu: float, links: bool = True) -> float:
+    """Design concrete shear stress, Table 3.8 (γm = 1.25), fcu capped at 40. The depth factor (400/d)^¼ is taken
+    as not less than 1 in members with links, and not less than 0.67 in members without (footings, rafts, caps)."""
     p = min(100.0 * As / (b * d), 3.0)
-    return 0.79 * p ** (1 / 3) * max(400.0 / d, 1.0) ** 0.25 / 1.25 * (min(fcu, 40.0) / 25.0) ** (1 / 3)
+    depth = max(400.0 / d, 1.0) ** 0.25 if links else max((400.0 / d) ** 0.25, 0.67)
+    return 0.79 * p ** (1 / 3) * depth / 1.25 * (min(fcu, 40.0) / 25.0) ** (1 / 3)
 
 
 @dataclass

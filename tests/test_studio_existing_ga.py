@@ -121,6 +121,19 @@ class ExistingGA(unittest.TestCase):
         self.assertEqual({m["source"] for m in first.columns.values()}, {"drawing"})
         self.assertEqual(p.chat[-1]["role"], "note")
 
+    def test_a_beam_drawn_off_the_grid_gets_its_own_grid_line(self):
+        path = build_ga(Path(self.tmp.name) / "off grid.dxf")
+        doc = ezdxf.readfile(path)
+        for k in range(3):                                         # a full-bay beam 2.5 m right of grid 1
+            doc.modelspace().add_line((2500 + k * 40000.0, 4000), (2500 + k * 40000.0, 8000), dxfattribs={"layer": "BEAMS"})
+        doc.saveas(path)
+        p = Project(open_sheet(path))
+        p.use_existing_ga()
+        self.assertEqual([ax["label"] for ax in p.extra_axes], ["1a"])  # once for all three levels; the stub gets none
+        self.assertIn("1a", [a.label for a in p.grid.v])
+        self.assertIn("A/1a~B/1a", p.levels[0].ga.beams)
+        self.assertIn("1a", p.chat[-1]["text"])
+
     def test_an_opening_can_be_marked_with_the_word_void(self):
         p = Project(open_sheet(build_ga(Path(self.tmp.name) / "void text.dxf", void_as_text=True)))
         report = p.use_existing_ga()

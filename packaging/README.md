@@ -43,3 +43,25 @@ The installer checks for both and says if either is missing.
 ## Uninstalling
 
 Use Start menu → Oracle Studio → Uninstall Oracle Studio, or Settings → Apps. It asks whether to keep the user's projects, drawings and API key.
+
+## Signing (removing "Windows protected your PC")
+
+Windows shows that warning for any program that is not signed with a **code-signing certificate**. It also shows it for signed programs that have not yet been downloaded often enough to build a reputation. No change to Oracle's code can remove it. Only a certificate, issued to your office after its identity is checked, can.
+
+The build signs `OracleSetup.exe` itself once a certificate is set up. Set one of these in the environment before you build; never put them in a file in the Oracle folder:
+
+| You have | Set |
+| --- | --- |
+| A `.pfx` file (an OV certificate from DigiCert, Sectigo, GlobalSign, SSL.com …) | `ORACLE_SIGN_PFX` = its path, `ORACLE_SIGN_PASSWORD` = its password |
+| A certificate on a USB token or in the Windows certificate store (OV or EV) | `ORACLE_SIGN_THUMBPRINT` = its SHA-1 thumbprint |
+| Azure Trusted Signing (Microsoft's signing service, paid monthly) | `ORACLE_SIGN_DLIB` = the path of `Azure.CodeSigning.Dlib.dll`, `ORACLE_SIGN_METADATA` = your `metadata.json` |
+
+It needs `signtool.exe`, from the Windows SDK (only its "Signing Tools" are needed). The build finds it there, or set `ORACLE_SIGNTOOL` to its path. Each signature is timestamped (`ORACLE_SIGN_TIMESTAMP`, DigiCert's server by default), so it stays valid after the certificate expires.
+
+To sign a setup that is already built: `python packaging/build_installer.py --sign-only`.
+
+What to expect:
+
+- Once signed, Windows names your office as the publisher instead of "Unknown publisher".
+- SmartScreen can still warn for a while after the first signed release, until enough people have run it. The reputation belongs to the certificate, so later versions signed with the same certificate are trusted sooner.
+- Without a certificate the setup works just as well. Colleagues press **More info → Run anyway** once.

@@ -32,7 +32,7 @@ from ..bs8110 import _interp, area, edge_coefficients, flexure, panel_case, vc_t
 from .. import loads as loads_mod
 from ..ga import seg_key
 from .bbs import write_csv
-from .rules import MAX_BAR, Register, anchorage, lap, lapped_lengths, up25
+from .rules import MAX_BAR, Register, lap, lapped_lengths, up25
 from .sheet import A1, PAPER, Drawing, general_notes
 from .style import COLOUR, SIZE, UNIT_WEIGHT
 
@@ -433,7 +433,8 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
     schedule."""
     analysis = project.analysis()
     designed = designed if designed is not None else design_slabs(project, results, basis, analysis)
-    dwg = Drawing("Slab reinforcement detail", project.sheet.source.stem, number, info=getattr(project, "info", None),
+    floor = project.levels[designed[0][0]].ga.name if len(designed) == 1 else ""
+    dwg = Drawing(f"{floor} slab reinforcement detail".strip().capitalize(), project.sheet.source.stem, number, info=getattr(project, "info", None),
                   scale=100, notes=general_notes(basis, [
                       "Slabs designed to BS 8110-1 Table 3.14 (two-way restrained panels) and Table 3.12 (one-way), with each "
                       "panel's imposed load from its use (BS 6399-1 Table 1). Where neighbouring loads differ by more than 2:1, "
@@ -500,9 +501,9 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
     for k, name, panels, sets, lvr in level_sets:
         _schedule(dwg, name, panels)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{number} Slab details.dxf"
+    path = out_dir / f"{number} {floor + ' ' if floor else ''}Slab details.dxf"
     dwg.finish(path)
-    csv = write_csv(reg, out_dir / f"{number} Slab bar schedule.csv")
+    csv = write_csv(reg, out_dir / f"{number} {floor + ' ' if floor else ''}Slab bar schedule.csv")
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(reg.bars), "mass": reg.total_mass(),
             "notes": notes, "scale": sc,
             "panels": [{"level": project.levels[k].ga.name, "id": p.id, "h": p.h, "ok": p.ok} for k, ps in designed for p in ps]}
@@ -516,8 +517,9 @@ FORMULAE = [
     "    B (up) = h - 2c - dia, not less than 12 dia;  C (back along the top) = bw - 2c + 0.1 L",
     "    h = slab thickness;  c = cover;  L = the span the bar runs along.",
     "CANTILEVER RETURN (BOTTOM BARS AT A FREE EDGE):  A = to the free edge less cover;",
-    "    B (up) = h - 2c - dia, not less than 12 dia;  C (back along the top) = the greater of",
-    "    the full tension anchorage (BS 8110 Table 3.27: 40 dia at C25) and 0.3 L.",
+    "    B (up) = h - 2c - dia, not less than 12 dia;  C (back along the top) = k - c, then past the",
+    "    support into the span behind by the greatest of 1.5k, 0.3 l and 45 dia (IStructE Detailing Manual).",
+    "    k = the cantilever (free edge to support);  l = the span behind it.",
     "DISTRIBUTION UNDER THE TOP BARS AND ALONG THE RETURNS:  Y10 at 200, over the top bars' length.",
 ]
 
@@ -665,8 +667,9 @@ def bar_sets(panels, shared, main, basis) -> list:
                 if kind == "discontinuous":             # to the far face of the edge beam, up, and back along the top
                     bw = p.bw[side] or 225.0
                     return at_ - sign * (bw / 2 - c), (leg, return_length(bw, span, c))
-                # a free edge: to the edge less cover, up, and back along the top (the cantilever return)
-                return at_ + sign * c, (leg, cantilever_return(dia, span, basis.fcu))
+                # a free edge: to the edge less cover, up, and back along the top over the support into the span
+                # behind it (the cantilever return, IStructE Detailing Manual: 1.5k or 0.3l, at least 45 dia)
+                return at_ + sign * c, (leg, cantilever_return(dia, span, _back_span(p, panels, side), c))
             (a, bend_a), (b, bend_b) = end(lo_side, lo, 1), end(hi_side, hi, -1)
             count = int(max(r_hi - r_lo, 0) // s_) + 1
             legs = tuple(x for x in (("a",) + bend_a if bend_a else None, ("b",) + bend_b if bend_b else None) if x)
@@ -726,10 +729,30 @@ def return_length(bw: float, span: float, c: float) -> int:
     return up25(bw - 2 * c + 0.1 * span)
 
 
-def cantilever_return(dia: float, span: float, fcu: float) -> int:
-    """The return at a free edge (no beam under it), back along the top: C = the greater of the full tension
-    anchorage (BS 8110 Table 3.27; 40 diameters at C25) and 0.3 L (L the span the bar runs along)."""
-    return up25(max(anchorage(dia, fcu), 0.3 * span))
+def cantilever_return(dia: float, k: float, back: float, c: float) -> int:
+    """The return at a free edge (no beam under it), back along the top: from the free edge (less cover) over the
+    cantilever, k, to the support, and on into the span behind it by the greater of 1.5k and 0.3l (l that span),
+    and not less than 45 diameters (IStructE Manual for the detailing of reinforced concrete, cantilever slabs)."""
+    return up25(k - c + max(1.5 * k, 0.3 * back, 45 * dia))
+
+
+def _back_span(p, panels, side: str) -> float:
+    """The span (along the bar) of the panel behind a cantilever panel: the one across its edge opposite the free
+    edge `side`, overlapping it; 0 when there is none (the cantilever's support is an edge beam)."""
+    tol = 1.0
+    opp = {"W": "E", "E": "W", "S": "N", "N": "S"}[side]
+    for q in panels:
+        if q is p:
+            continue
+        if opp == "E" and abs(q.x0 - p.x1) < tol and q.y0 < p.y1 - tol and q.y1 > p.y0 + tol:
+            return q.x1 - q.x0
+        if opp == "W" and abs(q.x1 - p.x0) < tol and q.y0 < p.y1 - tol and q.y1 > p.y0 + tol:
+            return q.x1 - q.x0
+        if opp == "N" and abs(q.y0 - p.y1) < tol and q.x0 < p.x1 - tol and q.x1 > p.x0 + tol:
+            return q.y1 - q.y0
+        if opp == "S" and abs(q.y1 - p.y0) < tol and q.x0 < p.x1 - tol and q.x1 > p.x0 + tol:
+            return q.y1 - q.y0
+    return 0.0
 
 
 DIST = (10, 200)            # distribution bars under the top bars and along the returns: the office's Y10 at 200

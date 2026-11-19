@@ -82,11 +82,11 @@ function setSnap(snap) {
 
 function updateSteps() {
   const has = !!S.snap, lv = has && S.snap.levels.length > 0, ga = has && S.snap.has_ga;
-  const order = ["home", "plans", "ga", "design", "details", "export"];
+  const order = ["home", "plans", "ga", "model", "design", "details", "export"];
   $$("#steps button").forEach((b) => {
     const st = b.dataset.step;
     b.classList.toggle("active", st === S.step);
-    b.disabled = (st === "plans" && !has) || (st === "ga" && !lv) || ((st === "export" || st === "design" || st === "details") && !ga);
+    b.disabled = (st === "plans" && !has) || (st === "ga" && !lv) || ((st === "export" || st === "design" || st === "details" || st === "model") && !ga);
     b.classList.toggle("done", order.indexOf(st) < order.indexOf(S.step) && !b.disabled);
   });
 }
@@ -96,6 +96,8 @@ function setStep(step) {
   if (location.hash !== "#" + step) history.replaceState(null, "", "#" + step);
   $$(".screen").forEach((s) => s.classList.toggle("active", s.id === `screen-${step}`));
   updateSteps();
+  if (step !== "model" && window.stop3D) window.stop3D();
+  if (step === "model") { if (window.render3D) window.render3D(); else setTimeout(() => window.render3D && window.render3D(), 300); }
   if (step === "home") renderHome();
   if (step === "plans") renderPlans();
   if (step === "ga") renderGA(true);
@@ -1612,7 +1614,11 @@ function bind() {
 
 async function undoRedo(which) {
   if (!S.snap || S.job) return;
-  try { setSnap(await api("POST", `/api/${which}`)); if (S.step === "ga") { drawGA(); drawScreen(); renderRail(); renderSide(); updateEmpty(); } }
+  try {
+    setSnap(await api("POST", `/api/${which}`));
+    if (S.step === "ga") { drawGA(); drawScreen(); renderRail(); renderSide(); updateEmpty(); }
+    if (S.step === "model" && window.reload3D) window.reload3D();
+  }
   catch (e) { toast(e.message, true); }
 }
 
@@ -1631,7 +1637,7 @@ window.addEventListener("hashchange", () => {
     if (S.status.open) {
       setSnap(await api("GET", "/api/project"));
       const want = location.hash.slice(1);
-      const ok = { home: true, plans: true, ga: S.snap.levels.length > 0, design: S.snap.has_ga, details: S.snap.has_ga, export: S.snap.has_ga };
+      const ok = { home: true, plans: true, ga: S.snap.levels.length > 0, model: S.snap.has_ga, design: S.snap.has_ga, details: S.snap.has_ga, export: S.snap.has_ga };
       setStep(ok[want] ? want : S.snap.has_ga ? "ga" : "plans");
       if (S.snap.ga_detected) askExistingGA();
     }

@@ -131,7 +131,7 @@ function drawDrawings() {
           <img id="dtImg" alt="${esc(d.title)}, sheet ${DT.sheet}" hidden></div>
       </div>
       <aside class="dt-side">
-        <div class="card dt-info"><h3>${esc(d.title)}</h3><p class="muted small">${DT_ABOUT[d.key] || ""}</p>
+        <div class="card dt-info"><h3>${esc(d.title)}</h3><p class="muted small">${DT_ABOUT[d.kind || d.key] || ""}</p>
           <div class="row-btns"><a class="btn primary small" href="/api/details/file/${encodeURIComponent(d.dxf)}">Download DXF</a>
           ${d.csv ? `<a class="btn small" href="/api/details/file/${encodeURIComponent(d.csv)}">Bar schedule (CSV)</a>` : ""}</div>
           ${d.csv ? `<table class="sched dt-mass"><thead><tr><th>Bar size</th><th>Mass</th></tr></thead><tbody>${massRows}
@@ -148,16 +148,16 @@ function drawDrawings() {
 }
 
 function drawingExtra(d) {
-  if (d.key === "columns" && d.types) {
+  if ((d.kind || d.key) === "columns" && d.types) {
     return `<h4>Column types</h4><table class="sched small"><tbody>${d.types.map((t) => `<tr><td><b>${t.type}</b></td><td>${t.refs.length} no.</td><td class="muted">${esc(t.refs.slice(0, 8).join(", "))}${t.refs.length > 8 ? "…" : ""}</td></tr>`).join("")}</tbody></table>`;
   }
-  if (d.key === "slabs" && d.panels) {
+  if ((d.kind || d.key) === "slabs" && d.panels) {
     const thick = {};
     d.panels.forEach((p) => { thick[p.h] = (thick[p.h] || 0) + 1; });
     const fails = d.panels.filter((p) => !p.ok).length;
     return `<h4>Slab panels</h4><p class="small">${d.panels.length} panels: ${Object.entries(thick).map(([hh, n]) => `${n} at ${hh} mm`).join(", ")}${fails ? `; <b class="err-text">${fails} do not pass</b>` : ""}.</p>`;
   }
-  if (d.key === "stairs" && d.stairs) {
+  if ((d.kind || d.key) === "stairs" && d.stairs) {
     if (!d.stairs.length) return `<p class="small muted">No stair zones were found on the plans under a floor.</p>`;
     return `<h4>Stair types</h4><table class="sched small"><tbody>${d.stairs.map((s) => `<tr><td><b>${s.type}</b></td><td>${s.count} no.</td><td>waist ${s.waist || "–"}</td><td class="muted">${esc(s.at.join("; "))}</td></tr>`).join("")}</tbody></table>`;
   }

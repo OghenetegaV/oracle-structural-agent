@@ -20,7 +20,7 @@ The first time, a short animated tour shows how Studio works. Reopen it any time
 
 The first time, the home screen shows **Connect Claude**. Paste your API key and press Connect. Studio checks it with Anthropic, then saves it in the `.env` file in the Oracle folder.
 
-## The six steps
+## The seven steps
 
 ### 1. Drawing
 Drop a `.dwg` or `.dxf` onto the page, or pick one from **Recent drawings**. Drawings you have already worked on say **GA in progress**: click Continue to carry on where you stopped.
@@ -29,7 +29,7 @@ To **delete a project**, click the bin beside it. **Delete the project** removes
 
 If the drawing is **already a structural GA** (views titled General Arrangement, column and beam layers, no walls), Studio says so and asks what you want:
 
-- **Use this GA**: Studio reads its grid, levels, columns, beams, slabs, voids and staircases and takes you to the GA step. Each GA view becomes a framing level named in the drawing's own words (FIRST FLOOR, PENT FLOOR, ROOF). Slab is read wherever beams close an area; where the GA labels its panels (PANEL 1, PANEL 2...), only labelled areas are slab, so a pergola framed by beams stays open. An area crossed with an X or marked VOID is a **void**; one with a staircase drawn in it, or marked STAIR, is a **stairwell** (and goes to the staircase design). On a roof an X just means no slab. The Assistant tab then lists what to check: beams drawn off the grid (with where they are, e.g. "a 5.1 m beam 514 mm below grid 22``"), labelled areas left open, and anything odd about the grid.
+- **Use this GA**: Studio reads its grid, levels, columns, beams, slabs, voids and staircases and takes you to the GA step. Each GA view becomes a framing level named in the drawing's own words (FIRST FLOOR, PENT FLOOR, ROOF). Slab is read wherever beams close an area; where the GA labels its panels (PANEL 1, PANEL 2...), only labelled areas are slab, so a pergola framed by beams stays open. An area crossed with an X or marked VOID is a **void**; one with a staircase drawn in it, or marked STAIR, is a **stairwell** (and goes to the staircase design). On a roof an X just means no slab. A beam drawn off the grid gets a **grid line of its own**, named after the line before it ("15a"), so it is read and designed like any other; rename or delete the line on the Grid step. The Assistant tab then lists the lines added and what to check: short beams off the grid that frame into nothing (with where they are, e.g. "a 1.1 m beam 514 mm below grid 22``"), labelled areas left open, and anything odd about the grid.
 - **Create a new GA**: Studio treats the drawing as architecture and you carry on to Plans as usual.
 
 Studio asks only once per drawing. If it did not spot that your drawing is a GA, use **This drawing is already a GA: import it** on the Plans step, or **Import GA from the drawing** on the GA step, at any time (Undo brings back the layout you had).
@@ -84,7 +84,40 @@ Select the **Roof framing** level to see the flow zones, drawn on the plan with 
 
 These rules are also written in `oracle/studio/prompts/ga_engineer.md` under "The roof".
 
-### 4. Design (STAAD.Pro and BS 8110)
+### 4. 3D model
+The whole structure in 3D, built from the GA and the design's own numbers, so it matches the plans exactly:
+
+- the columns, beams and slabs of every level, at their sizes and levels;
+- the walls (see-through), standing on their strips;
+- the staircases, with every step, the waist, the landings and any winders;
+- the foundations Studio designed: pads, combined footings, strips, strap and ground beams, the raft or the pile caps and piles;
+- the ground floor slab.
+
+The foundations appear once the Design step has run, because they come from STAAD's support reactions.
+
+**Moving round:**
+- drag to orbit;
+- right-drag (or Shift-drag) to pan;
+- wheel to zoom towards the pointer;
+- double-click a member to zoom to it.
+
+**3D**, **Plan**, **Front** and **Side** on the toolbar give the standard views. The camera button saves the view as a picture.
+
+On the left:
+- untick element types (walls, foundations, the ground floor slab and so on) to see what is behind them;
+- show the levels **up to** one floor;
+- colour by element, by **design** (green passes, red fails, grey not designed yet) or by level.
+
+**Changing the structure from the 3D model.** Click any member to see it on the right, with its design results.
+
+- **Columns, beams, slabs:** change the size or remove them.
+- **A first-floor beam:** say whether a wall stands under it.
+- **A stair:** change its structural scheme.
+- **A footing:** change the foundation system.
+
+The **Column**, **Beam** and **Slab** tools add or remove members on the level ticked on the left: click a grid intersection, a grid segment or a bay. These are the same edits as on the General arrangement step, so the plans, the 3D model and the drawings always agree, and Undo works across them. A member resized since the design ran is shown grey until you run the design again. Piles are drawn 6 m long; their real length comes from the site investigation.
+
+### 5. Design (STAAD.Pro and BS 8110)
 Check the **design basis** on the left: concrete and steel grades, covers, floor-to-floor heights, how deep the foundations are, and the loads (finishes, partitions, imposed, roof, walls). It is saved as you type.
 
 Press **Analyse in STAAD and design**. Oracle writes the STAAD.Pro model from your GA:
@@ -124,7 +157,21 @@ STAAD.Pro V8i cannot do BS 8110 concrete design in the background, so the design
 
 The stair is redesigned at once (no STAAD run needed). Make the details again to draw it.
 
-### 5. Details (the detail drawings)
+**Foundations.** The Footings tab shows the foundation Studio chose and why, then every footing with its calculation. Studio follows the office's order:
+1. a **square pad** under every column, with a **plain strip footing** (675 × 225) under every ground-floor wall;
+2. a **rectangular pad** where a square one would come within 300 mm of a neighbour one way;
+3. a **combined footing** (square or rectangular, whichever is smaller) where pads still crowd one another;
+4. a **raft** where the footings would cover more than half the building (thickened under the columns where punching needs it);
+5. **piles with pile caps** where even a raft would press the ground harder than it can take.
+
+The card at the top of the tab holds your choices, and the foundation is redesigned at once (no STAAD run needed):
+- **The system.** Let Studio choose, or fix it yourself: pads, raft or piles.
+- **Site boundary.** Tick the grid lines on the boundary. Columns on them get a pad flush with their outer face, strapped to the next column in (a **strap footing**, with the strap beam designed and drawn).
+- **Walls under the first-floor beams.** The office's rule is a wall, and a strip, under every first-floor beam. Untick a beam with no wall under it and its strip goes. This works the same whether you started from the architecture or from a GA.
+
+For piles, set the pile diameter and the working load of one pile (from the site investigation) in the design basis under **Soil**. Caps on one or two piles are tied to their neighbours with ground beams. A column that needs more than 25 piles is reported to you.
+
+### 6. Details (the detail drawings)
 The Details step makes the whole drawing set on your office's A3 sheet: the **starter pages** (S-001: the drawing list, and your general note exactly as your office writes it), the **general arrangement** of every level (S-010), and the foundation, column, staircase, slab and beam details. In each DXF every sheet is a layout (a tab at the bottom in AutoCAD) with your title block and a viewport onto the full-size drawing in model space; the scale on each sheet is its A3 scale (1:100 for the detail sheets).
 
 Fill in the **Title block** card. It holds the project title, location, project code, and who drew, checked and approved the drawings, with dates, and appears on every sheet. You can change it at any time, even while the drawings are being made: the drawings already made take the change at once, on every sheet, without being remade. The company and client logo boxes are left empty for you to fill in on the drawing.
@@ -132,7 +179,7 @@ Fill in the **Title block** card. It holds the project title, location, project 
 Levels on the column and staircase drawings are from natural ground (NGL +0.00), with the ground floor slab at the DPC. Set how far the ground floor is above natural ground on the Design step (**Ground floor (DPC) above natural ground**, 0.60 m unless changed).
 
 Press **Make the detail drawings**. From the Design step's results, Oracle designs what STAAD does not:
-- the pad footings, from the support reactions and the soil's bearing pressure;
+- the foundations, from the support reactions and the soil's bearing pressure (as chosen on the Footings tab);
 - every slab panel, with the BS 8110 Table 3.14 and 3.12 coefficients;
 - the staircases, read from the plans: straight, dog-leg, quarter-turn, three-flight, round a spine wall, with landings or winders. A stair that cannot be read is laid out as the office's dog-leg, and a spiral stair is reported for specialist design.
 
@@ -140,10 +187,10 @@ It then details every member to BS 8110, BS 8666 and the Standard Method of Deta
 
 | Drawing | What it shows |
 | --- | --- |
-| S-101 Foundations | Footing layout, a detail of each footing type (plan and section with starters, kicker and lap), schedule of footings |
-| S-201 Beams | Every continuous beam in elevation with its support bars, hangers, bottom bars and link zones, and its sections. Identical beams are drawn once and the others listed as similar |
+| S-101 Foundations | As your office's foundation drawing: the FOUNDATION LAYOUT (every pad with its base type BT1, BT2 … and size, the strips with their walls, the ground floor slab's mesh, any combined footings, strap and ground beams, raft or pile caps); SECTION A-A through each strip type; each base type in plan and section ("BASE TYPE 1, 6 No thus"); and the PAD FOOTINGS QUANTITY table |
+| S-201, S-202 … Beams | One drawing per floor. Every continuous beam in elevation with its support bars, hangers, bottom bars and link zones, and its sections. Identical beams are drawn once and the others listed as similar |
 | S-301 Columns | Column types from footing to roof: elevations with kickers, laps and link zones, and a section of every storey |
-| S-401 Slabs | Bottom and top reinforcement plans of each floor, typical support details, and a schedule of the panels with their design |
+| S-401, S-402 … Slabs | One drawing per floor: the bottom and top reinforcement plan, typical support details, and a schedule of the panels with their design |
 | S-501 Staircases | For each stair type: its arrangement and reinforcement plans as drawn, a section along every flight (and across it where it spans across), and the quantity table |
 
 Every drawing has its notes, title block and **bar bending schedule** (on the drawing and as a CSV for Excel). Pick a drawing to page through its sheets (the first view of a sheet takes a few seconds to draw). Download each DXF and schedule, or everything in one **ZIP**.
@@ -152,7 +199,7 @@ Every drawing has its notes, title block and **bar bending schedule** (on the dr
 
 How each drawing is made is written down in plain English in `oracle/studio/skills/` (one folder per drawing: `beam-detailing`, `column-detailing`, `slab-detailing`, `staircase-detailing`, `foundation-detailing`). The rules there are the ones the code follows.
 
-### 6. Export
+### 7. Export
 - **GA drawing (DXF)**: every framing level side by side on standard `S-` layers (grid, columns, beams with tags, slab panels, titles and a schedule), with the architecture as a faded underlay if you want it.
 - **Pictures (PNG)** of each level, to share or mark up.
 - **Schedule (CSV)** of every element, for Excel.
@@ -182,7 +229,9 @@ The size boxes (click a member) offer only these sections. Every size says who s
 | Columns | Y16, Y20, Y25 only | R10, never closer than 175 mm |
 | Slabs | Y10, Y12 at 200, 175, 150 or 125 mm | |
 | Stairs | Y12, Y16, Y20 at 200, 175 or 150 mm; waist 150, then 175, then 200 mm | |
-| Pad footings | Y10, Y12 at 200, 175, 150 or 125 mm each way; square, from 1000 mm in 50 mm steps; 300 mm deep, then 350, 400, 450, 500 only if needed | R10 links on the starters |
+| Pad footings | U-bars, Y10, Y12 (Y16 if needed) at 200 mm, then 175, 150 or 125 each way; square from 1000 mm in 50 mm steps (rectangular where a square would crowd a neighbour); 300 mm deep, deeper in 50 mm steps only if needed | |
+| Strip footings | 675 × 225 plain concrete, wider (and reinforced beyond 450 mm deep) only where the soil needs it | |
+| Ground beams (straps, ties) | 225 wide, from 450 deep; Y12 to Y25 | R10 |
 
 When a member needs more than these give (closer links, heavier bars), it is made bigger instead. When no standard section works at all, Oracle **asks you** on the Design step instead of deciding. For a beam whose shear would need links closer than 175 mm even at 350 × 900, the choices are:
 - allow R10 at 150 mm for that beam (it tells you the section the beam would then be);
