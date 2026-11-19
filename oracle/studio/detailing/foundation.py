@@ -133,8 +133,9 @@ def detail_foundations(project, results, basis, out_dir, pads=None, number: str 
     dwg.finish(path)
     csv = write_csv(reg, out_dir / f"{number} Foundation bar schedule.csv")
     notes = list(dict.fromkeys(fd.notes))
+    from .rebar3d import foundation_sets
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(reg.bars), "mass": reg.total_mass(), "notes": notes,
-            "system": fd.system,
+            "system": fd.system, "rebar": foundation_sets(fd, reg, basis, number),
             "pads": [{"ref": p.ref, "type": p.type, "kind": p.kind, "B": p.B, "Ly": p.Ly or p.B, "h": p.h,
                       "bars": f"Y{p.dia}-{p.spacing}", "gk": round(p.gk), "qk": round(p.qk), "nu": round(p.nu),
                       "p_serv": p.p_serv, "ok": p.ok, "calc": p.calc, "problems": p.problems} for p in pads]}
@@ -387,7 +388,9 @@ def _section_strip(dwg, project, letter: str, group: list, reg, basis) -> None:
     B, h = s.B, s.h
     c = basis.cover_foundation
     ffl = basis.ground_above_ngl * 1000 - SLAB             # the slab's underside (its top is the ground floor)
-    top_ftg = ffl - basis.foundation_depth * 1000          # top of the pads
+    # top of the pads: the foundation depth below the ground floor (the DPC), as the column drawing, the STAAD model
+    # and the general note set it
+    top_ftg = ffl + SLAB - basis.foundation_depth * 1000
     found = top_ftg - 300                                  # the strip founded with the typical pad
     wall_bot = found + h
     slab_len = 2600.0

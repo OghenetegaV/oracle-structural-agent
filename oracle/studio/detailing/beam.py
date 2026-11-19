@@ -172,6 +172,7 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201", 
     _group_title(dwg, "BEAM REINFORCEMENT DETAIL", 20.0, colour=3)
     dwg.break_row()
     csv_reg = Register()
+    rebar: list = []
     for k, lvr in enumerate(results["levels"]):
         if levels is not None and k not in levels:
             continue
@@ -197,6 +198,7 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201", 
                 plan = _plan_elevation(project, cols, orient, label, part, mat, basis, notes, len(members), slabs)
                 plan["title"] = (f"{prefix} BEAM {n_beam:02d} ({_sizes(part)})" + (" Cont'd" if n_part else ""),
                                  f"{len(members)} NO. THUS" if len(members) > 1 else "")
+                plan["members"] = [(o, lb, ps[n_part]) for o, lb, ps in members if n_part < len(ps)]
                 plans.append(plan)
         for plan in plans:
             # along the beam from the left, top bars before bottom bars; links (one mark per size) after
@@ -213,6 +215,7 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201", 
                     sec_seen[sig] = f"({cut['grid']}) {n}"
                     sections.append((sec_seen[sig], cut))
                 cut["name"] = sec_seen[sig]
+        rebar += _rebar(project, k, lvr, plans, cols, mat, basis, slabs, number)
         for name, cut in sections:
             _section_view(dwg, name, cut, basis)
         dwg.break_row()
@@ -228,7 +231,25 @@ def detail_beams(project, results: dict, basis, out_dir, number: str = "S-201", 
     path = out_dir / f"{number} {floor + ' ' if floor else ''}Beam details.dxf"
     dwg.finish(path)
     csv = write_csv(csv_reg, out_dir / f"{number} {floor + ' ' if floor else ''}Beam bar schedule.csv")
-    return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": total_bars, "mass": mass, "notes": notes}
+    return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": total_bars, "mass": mass, "notes": notes,
+            "rebar": rebar}
+
+
+def _rebar(project, k, lvr, plans, cols, mat, basis, slabs, number) -> list:
+    """The level's beam bars in 3D (detailing.rebar3d): every beam, the ones drawn "N NO. THUS" included, with the
+    marks of the elevation drawn."""
+    from .rebar3d import beam_sets, transfer_marks
+    z_top = float(lvr.get("elevation") or 0.0) * 1000.0
+    out = []
+    for plan in plans:
+        for n_m, (orient, label, part) in enumerate(plan.get("members") or []):
+            if n_m == 0:
+                mine = plan
+            else:
+                mine = _plan_elevation(project, cols, orient, label, part, mat, basis, [], 1, slabs)
+                transfer_marks(plan, mine)
+            out += beam_sets(project, k, z_top, mine, orient, part, number, basis.cover_beam)
+    return out
 
 
 def beam_groups(project, lvr: dict, cols: dict, mat) -> tuple:

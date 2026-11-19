@@ -58,7 +58,7 @@ def build(project, basis, results: Optional[dict] = None) -> dict:
                    "h": [{"label": a.label, "pos": _r(a.pos)} for a in g.h]}
     analysis = project.analysis()
     elev = _elevations(project, basis, results)
-    top_ftg = -(GROUND_SLAB + basis.foundation_depth * 1000.0)
+    top_ftg = -basis.foundation_depth * 1000.0           # below the ground floor, as the column drawing and STAAD
     from .detailing.foundation_design import SYSTEMS
     from .detailing.stair import SCHEMES
     out["schemes"] = [{"key": k, "label": v} for k, v in SCHEMES.items()]

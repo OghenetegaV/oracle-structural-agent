@@ -807,6 +807,7 @@ def detail_stairs(project, results: dict, basis, out_dir, stairs: Optional[list]
     notes = []
     csv_reg = Register()
     mass: dict = {}
+    rebar: list = []
     first = True
     try:
         from .column import column_types
@@ -829,6 +830,7 @@ def detail_stairs(project, results: dict, basis, out_dir, stairs: Optional[list]
         _arrangement(dwg, project, analysis, st, n_type, names, ctypes)
         _reinforcement_plan(dwg, project, analysis, st, n_type, names, ctypes, geoms, lands)
         _quantity_table(dwg, reg, f"Quantity Table (STAIRCASE TYPE {n_type})")
+        rebar += _rebar(project, results, basis, st, geoms, lands, number, n_type)
         dwg.break_row()
         for g in reversed(geoms):                        # as the office sets them out: the last flight on top
             _section(dwg, st, g, basis, reinforced=False)
@@ -836,8 +838,9 @@ def detail_stairs(project, results: dict, basis, out_dir, stairs: Optional[list]
             if g["f"].span != "along":
                 _section_across(dwg, st, g, basis)
             dwg.break_row()
-        for b in reg.bars:
-            csv_reg.add(f"ST{n_type} {b.member}", b.dia, b.shape, b.dims, b.n_members, b.n_each, kind=b.kind)
+        for b in reg.bars:                               # the schedule names each bar as its type's drawing does
+            row = csv_reg.add(f"ST{n_type} {b.member}", b.dia, b.shape, b.dims, b.n_members, b.n_each, kind=b.kind)
+            row.mark = f"ST{n_type}-{b.mark}"
         for d, kg in reg.total_mass().items():
             mass[d] = round(mass.get(d, 0.0) + kg, 1)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -845,8 +848,20 @@ def detail_stairs(project, results: dict, basis, out_dir, stairs: Optional[list]
     dwg.finish(path)
     csv = write_csv(csv_reg, out_dir / f"{number} Staircase bar schedule.csv")
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(csv_reg.bars), "mass": dict(sorted(mass.items())),
-            "notes": notes, "stairs": [{"type": s.name, "kind": s.kind, "scheme": s.scheme, "count": len(s.zones),
+            "notes": notes, "rebar": rebar, "stairs": [{"type": s.name, "kind": s.kind, "scheme": s.scheme, "count": len(s.zones),
                                         "waist": s.waist, "ok": s.ok, "at": [z[2] for z in s.zones]} for s in stairs]}
+
+
+def _rebar(project, results, basis, st, geoms, lands, number, n_type) -> list:
+    """A stair type's bars in 3D (detailing.rebar3d), in every zone of the type, each from its lower floor."""
+    from .rebar3d import stair_sets
+    names = [lv.ga.name for lv in project.levels]
+    elev = [float(lv.get("elevation") or 0.0) * 1000.0 for lv in (results or {}).get("levels", [])]
+    zs = []
+    for level_name, _box, _where in st.zones:
+        k = names.index(level_name) if level_name in names else 0
+        zs.append(elev[k - 1] if 0 < k <= len(elev) else 0.0)
+    return stair_sets(st, geoms, lands, zs, number, n_type, basis.cover_slab)
 
 
 def _sheet_title(dwg, text: str) -> None:

@@ -22,6 +22,7 @@ Status:
 
 from __future__ import annotations
 
+import logging
 import json
 import zipfile
 from datetime import datetime, timezone
@@ -160,12 +161,45 @@ def run(project, results: dict, basis, progress: Optional[Callable] = None, out_
                          "mass": {str(k): v for k, v in m["mass"].items()},
                          "total_kg": round(sum(m["mass"].values()), 1), "notes": list(m.get("notes", []))[:40],
                          **_json_safe(extra)})
+    # every bar of every drawing in 3D, as drawn (detailing.rebar3d), for the 3D model
+    sets = []
+    for _key, _kind, _number, _title, _scale, m, _list_name in issue:
+        sets += m.pop("rebar", None) or []
+    from .rebar3d import clashes
+    try:
+        found = clashes(sets)
+    except Exception as exc:                                # noqa: BLE001 - the drawings stand without the check
+        found = []
+        logging.getLogger(__name__).warning("The bar clash check failed: %s", exc)
+    (out_dir / REBAR_FILE).write_text(json.dumps({"made": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                                  "design_ran": results.get("ran"), "sets": sets, "clashes": found}),
+                                      encoding="utf-8")
     manifest = {"made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "design_ran": results.get("ran"),
                 "drawings": drawings, "total_kg": round(sum(d["total_kg"] for d in drawings), 1),
                 "footings": [{"ref": p.ref, "type": p.type, "B": p.B, "h": p.h} for p in pads]}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     _zip(project, out_dir, manifest)
     return manifest
+
+
+REBAR_FILE = "rebar3d.json"
+
+
+def load_rebar(project, results: Optional[dict]) -> Optional[dict]:
+    """The bars of the detail drawings last made, in 3D, with why they no longer match the GA and design (None
+    when they do): {"sets", "made", "stale"}; None when no drawings have been made."""
+    p = details_dir(project) / REBAR_FILE
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    why = stale(project, results)
+    if why is None and results and data.get("design_ran") != results.get("ran"):
+        why = "The design has run again since the detail drawings were made: make them again (Details step)."
+    data["stale"] = why
+    return data
 
 
 def _json_safe(obj):

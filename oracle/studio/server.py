@@ -648,6 +648,17 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         with state.lock:
             return model3d.build(p, basis_of(p), design_mod.load_results(p))
 
+    @app.get("/api/rebar3d")
+    def rebar_3d():
+        """Every bar of the detail drawings last made, in 3D (detailing.rebar3d), and whether they are still current."""
+        p = state.require()
+        with state.lock:
+            data = details_mod.load_rebar(p, design_mod.load_results(p))
+        if data is None:
+            return {"sets": [], "made": None, "stale": "Make the detail drawings first (Details step): the bars in 3D "
+                                                         "are the drawings' own."}
+        return data
+
     @app.post("/api/design/apply")
     def design_apply():
         p = state.require()

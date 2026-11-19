@@ -56,7 +56,7 @@ class Model3D(unittest.TestCase):
         m = model3d.build(p, b)
         res = p.analysis()
         self.assertEqual([lv["z"] for lv in m["levels"]], [3000.0, 6000.0])
-        top_ftg = -(150 + b.foundation_depth * 1000)
+        top_ftg = -b.foundation_depth * 1000                         # the top of the footings, below the ground floor
         for k, lv in enumerate(m["levels"]):
             self.assertEqual(len(lv["columns"]), len(res[k]["columns"]))
             self.assertEqual(len(lv["beams"]), len(res[k]["beams"]))

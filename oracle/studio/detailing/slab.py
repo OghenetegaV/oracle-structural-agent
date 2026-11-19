@@ -472,6 +472,7 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
             break
     dwg.scale_text = f"1:{sc} (SECTIONS 1:50) AT A1"
     level_sets = []
+    rebar: list = []
     for k, panels in designed:
         lvr = results["levels"][k] if k < len(results.get("levels", [])) else {"beams": []}
         name = project.levels[k].ga.name
@@ -487,6 +488,9 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
         axes = {"x": [(a_.pos, clear) for a_ in g.v], "y": [(a_.pos, clear) for a_ in g.h]}
         place_labels(sets, edge, sc, 4.0 * sc, axes=axes, reserved=_cut_reserve(cuts, edge, sc))
         register_in_order(sets, reg, edge)
+        from .rebar3d import slab_sets
+        rebar += slab_sets(k, float(lvr.get("elevation") or 0.0) * 1000.0, sets, panels, number, basis.cover_slab,
+                           basis.fcu, lap)
         v = _plan(dwg, project, analysis[k], lvr, panels, sets, ext, sc, name, ctypes, basis,
                   sheet_title="SLAB REINFORCEMENT DETAIL" if not level_sets else None)
         _cut_marks(v, cuts, edge, ext, sc)
@@ -505,7 +509,7 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
     dwg.finish(path)
     csv = write_csv(reg, out_dir / f"{number} {floor + ' ' if floor else ''}Slab bar schedule.csv")
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(reg.bars), "mass": reg.total_mass(),
-            "notes": notes, "scale": sc,
+            "notes": notes, "scale": sc, "rebar": rebar,
             "panels": [{"level": project.levels[k].ga.name, "id": p.id, "h": p.h, "ok": p.ok} for k, ps in designed for p in ps]}
 
 

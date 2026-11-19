@@ -53,3 +53,17 @@ Every drawing's sheets are paper-space layouts on the office's A3 sheet template
 ## When unsure, ask
 
 If a rule here cannot be met (for example, bars that do not fit, or a label that cannot be placed clear), the drawing notes it. The engineer is asked; Oracle does not quietly break the rule.
+
+## The bars in 3D
+
+Every detail drawing hands back the bars it has just placed and scheduled (`oracle/studio/detailing/rebar3d.py`). The detail run saves them beside the drawings (`rebar3d.json`), and the 3D model step shows them. When you add or change a bar on a drawing, give it to the 3D set as well, from the same numbers:
+
+- its centre line, with every bend at the BS 8666 minimum radius;
+- the offset of every bar of the set;
+- the mark, shape and dimensions the schedule gives it.
+
+The 3D bars must stay the drawings' bars. Never work them out a second time for the 3D view.
+
+Corner bars sit in their link's bend (`corner_inset`), not against straight legs. Links are drawn with both ends hooked 135° round the corner bar, 10 dia ends, as long as the schedule's 2(A + B) + 20 dia.
+
+The clash check (`rebar3d.clashes`) runs with the drawings and lists the places where two bars would occupy the same space. Touching bars, laps side by side and the layers of a mat are not clashes.

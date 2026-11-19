@@ -789,3 +789,11 @@ kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6
   .m3d .rail h3, .m3d .toggles, .m3d .rail-foot { display: revert; }
 }
 .m3d-side { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.m3d .rail > * { flex-shrink: 0; }
+.m3d-count { font-size: 11px; background: var(--err-bg); color: var(--err); border-radius: 99px; padding: 0 7px; margin-left: 4px; letter-spacing: 0; }
+.m3d-clashes { display: grid; gap: 4px; max-height: 300px; overflow: auto; }
+.m3d-clash { display: grid; grid-template-columns: 34px 1fr; gap: 8px; align-items: start; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 8px; cursor: pointer; font-size: 12.5px; color: var(--ink); }
+.m3d-clash:hover { border-color: var(--line-2); background: var(--bg); }
+.m3d-clash.on { border-color: var(--err); background: var(--err-bg); }
+.m3d-clash .n { font-weight: 700; color: var(--err); font-variant-numeric: tabular-nums; }
+.m3d-clash small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }

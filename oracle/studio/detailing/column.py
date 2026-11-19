@@ -158,6 +158,7 @@ def detail_columns(project, results: dict, basis, out_dir, pads=None, number: st
             pad = max((footing[r] for r in refs if r in footing), key=lambda p: (p.h, p.B), default=None) or                 SimpleNamespace(h=300, B=1000, dia=12)
         plans.append(_plan_type(n_type, refs, run, levels, elev, base, pad, basis))
     # the title; the schedule on the left, then the elevations in a row with their sections under them
+    rebar = _rebar(project, plans, basis, number)
     _sheet_title(dwg, "COLUMN DETAILS")
     dwg.break_row()
     column_schedule(dwg, plans)
@@ -176,7 +177,22 @@ def detail_columns(project, results: dict, basis, out_dir, pads=None, number: st
     dwg.finish(path)
     csv = write_csv(reg, out_dir / f"{number} Column bar schedule.csv")
     return {"dxf": path, "csv": csv, "sheets": len(dwg.sheets), "bars": len(reg.bars), "mass": dict(sorted(mass.items())),
-            "types": [{"type": f"C{p['n']}", "refs": p["refs"], "storeys": len(p["run"])} for p in plans], "notes": []}
+            "types": [{"type": f"C{p['n']}", "refs": p["refs"], "storeys": len(p["run"])} for p in plans], "notes": [],
+            "rebar": rebar}
+
+
+def _rebar(project, plans, basis, number) -> list:
+    """Every column's bars in 3D (detailing.rebar3d), each type's at each of its columns."""
+    from .rebar3d import column_sets
+    centres: dict = {}
+    for k, lv in enumerate(project.analysis()):
+        for c in lv["columns"]:
+            dx, dy = c.get("offset") or (0, 0)
+            centres.setdefault(c["ref"], {})[k] = (c["x"] + dx, c["y"] + dy)
+    out = []
+    for plan in plans:
+        out += column_sets(plan, centres, basis, number, plan["dpc"], KICKER, STARTER_FOOT, _faces, _ties)
+    return out
 
 
 def _sheet_title(dwg, text: str) -> None:

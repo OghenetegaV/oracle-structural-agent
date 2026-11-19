@@ -10,12 +10,16 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "/web/vendor/three/OrbitControls.js";
+import { mergeGeometries } from "/web/vendor/three/BufferGeometryUtils.js";
 
 const M = {
   data: null, scene: null, camera: null, renderer: null, controls: null, root: null, groups: {}, pick: [],
   sel: null, hover: null, tool: "select", workLevel: 0, upTo: -1, colour: "material", running: false, fitted: false,
   marker: null, ray: new THREE.Raycaster(), loading: false, down: null,
   show: { columns: true, beams: true, slabs: true, walls: true, stairs: true, foundation: true, groundslab: true, grid: true, ground: false, labels: false },
+  // the reinforcement: the detail drawings' own bars (/api/rebar3d), loaded when first shown
+  rebar: null, bars: false, ghost: true, barColour: "size", isolate: null, barPick: [],
+  barShow: { beam: true, column: true, slab: true, stair: true, foundation: true },
 };
 window.M3D = M;
 
@@ -29,6 +33,11 @@ const TONES = {
   groundslab: 0xcfd0c6, ground: 0x8a7a5c,
 };
 const RESULT = { ok: 0x2fa267, fail: 0xd64545, none: 0xb9bec7 };
+/* bar sizes: one colour each, the same on every screen (the legend names them) */
+const BAR_TONES = { 6: 0x9aa3ad, 8: 0x7f8c99, 10: 0xd8433b, 12: 0xe8892c, 16: 0x2f9e5a, 20: 0x2e6fd8, 25: 0x8a4fd1, 32: 0x8b5a2b, 40: 0x444444 };
+const LINK_TONE = 0x5f6b7a;
+const LAYER_TONES = { B: 0xd8433b, B1: 0xd8433b, B2: 0xf08a5d, T: 0x2f9e5a, T1: 0x2f9e5a, T2: 0x7cc68f, L: 0x5f6b7a, M: 0x2e6fd8, "T1&T2": 0x2f9e5a };
+const EL_TONES = { beam: 0x2e6fd8, column: 0x8a4fd1, slab: 0xd8433b, stair: 0xe8892c, foundation: 0x2f9e5a };
 const LEVEL_TONES = [0x5b8def, 0x2fa29a, 0xd28b2f, 0x9b6bd6, 0xd65a7a, 0x6c9a3a, 0x3a86a8, 0xa87b3a];
 
 /* ------------------------------------------------------------------ set-up */
@@ -121,6 +130,7 @@ async function reload() {
   document.getElementById("m3dLoading").hidden = false;
   try {
     M.data = await api("GET", "/api/model3d");
+    if (M.bars) await loadRebar();                     // the drawings may no longer match: the server says so
     if (M.workLevel >= M.data.levels.length) M.workLevel = 0;
     build();
     renderRail();
@@ -137,6 +147,13 @@ window.stop3D = () => { M.running = false; };
 M.screenAt = (x, y, z) => {                                              // a plan point on screen, for the tests
   const v = W(x, y, z).project(M.camera), r = M.renderer.domElement.getBoundingClientRect();
   return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];
+};
+M.look = (x, y, z, dist, dir = [-0.6, 0.45, 0.66]) => {                     // aim the camera, for the tests
+  const c = W(x, y, z), v = new THREE.Vector3(...dir).normalize();
+  M.controls.target.copy(c);
+  M.camera.position.copy(c).addScaledVector(v, dist);
+  M.camera.near = 0.01;
+  M.camera.updateProjectionMatrix();
 };
 M.select = (it) => { M.sel = it; highlight(); renderSide(); };          // the engineer's click, for the tests
 
@@ -290,6 +307,8 @@ function build() {
     for (const r of d.ground.rects) box(r[0], r[1], r[2], r[3], d.ground.z0, d.ground.z1, TONES.groundslab, it, gs, { offset: 2 });
   }
 
+  buildRebar(grp("rebar"));
+  if (M.bars && M.ghost) ghostConcrete();
   buildGrid(grp("grid"));
   buildGround(grp("ground"));
   buildLabels(grp("labels"));
@@ -398,7 +417,7 @@ function applyVisibility() {
     M.groups[`beams${k}`].visible = s.beams && on;
     M.groups[`slabs${k}`].visible = s.slabs && on;
   });
-  M.groups.walls.visible = s.walls;
+  M.groups.walls.visible = s.walls && !(M.bars && M.ghost);
   M.groups.walls.children.forEach((m) => { m.visible = m.userData.storey <= up; });
   M.groups.stairs.visible = s.stairs;
   M.groups.stairs.children.forEach((m) => { m.visible = (m.userData.stairOf ?? 0) <= up; });
@@ -408,6 +427,10 @@ function applyVisibility() {
   M.groups.ground.visible = s.ground;
   M.groups.labels.visible = s.labels;
   M.groups.labels.children.forEach((m) => { m.visible = (m.userData.level ?? -1) <= up; });
+  if (M.groups.rebar) {
+    M.groups.rebar.visible = M.bars;
+    M.groups.rebar.children.forEach((m) => { if (m.userData.level != null) m.visible = m.userData.level <= up; });
+  }
 }
 
 /* ------------------------------------------------------------------ camera */
@@ -433,6 +456,15 @@ function view(which) {
 }
 
 function zoomToItem(it) {
+  if (it.kind === "bar") {
+    const b = new THREE.Box3();
+    for (const a of it.data.at) for (const p of it.data.path) b.expandByPoint(W(p[0] + a[0], p[1] + a[1], p[2] + a[2]));
+    const c = b.getCenter(new THREE.Vector3()), r = Math.max(b.getSize(new THREE.Vector3()).length(), 1.5);
+    const dir = M.camera.position.clone().sub(M.controls.target).normalize();
+    M.controls.target.copy(c);
+    M.camera.position.copy(c).addScaledVector(dir, r * 1.6);
+    return;
+  }
   const mesh = M.pick.find((m) => sameItem(m.userData.item, it));
   if (!mesh) return;
   const b = new THREE.Box3();
@@ -455,6 +487,15 @@ function visibleChain(o) { for (let p = o; p; p = p.parent) if (!p.visible) retu
 
 function pickAt(ev) {
   M.ray.setFromCamera(pointer(ev), M.camera);
+  if (M.bars && M.barPick.length) {
+    M.ray.params.Line = { threshold: 0.01 };
+    const hits = M.ray.intersectObjects(M.barPick.filter(visibleChain), false);
+    if (hits.length) {
+      const h = hits[0], o = h.object;
+      const set = o.isInstancedMesh ? o.userData.set : setOfFace(o, h.faceIndex);
+      if (set) return { kind: "bar", level: set.level, data: set };
+    }
+  }
   const hits = M.ray.intersectObjects(M.pick.filter(visibleChain), false);
   // the walls are see-through: anything solid behind one is what the engineer is pointing at
   const solidHit = hits.find((h) => h.object.userData.item.kind !== "wall");
@@ -464,6 +505,7 @@ function pickAt(ev) {
 function keyOf(it) {
   if (!it) return "";
   const d = it.data || {};
+  if (it.kind === "bar") return `bar|${d.drawing}|${d.mark}|${d.path[0].join(",")}`;
   return `${it.kind}|${it.level}|${d.key || d.id || d.name || d.ref || ""}|${d.a ? d.a.join(",") + d.b.join(",") : ""}|${d.x0 ?? ""},${d.y0 ?? ""}`;
 }
 const sameItem = (a, b) => a && b && keyOf(a) === keyOf(b);
@@ -474,6 +516,7 @@ function findItem(it) {
 }
 
 function highlight() {
+  showBarSelection();
   for (const m of M.pick) {
     const it = m.userData.item;
     const on = sameItem(it, M.sel), hov = !on && sameItem(it, M.hover);
@@ -634,12 +677,14 @@ function renderRail() {
     <h3>Colour by</h3>
     <div class="seg" id="m3dColour">${[["material", "Element"], ["design", "Design"], ["level", "Level"]].map(([k, l]) => `<button data-c="${k}" class="${M.colour === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${M.colour === "design" ? `<div class="m3d-legend"><span><i style="background:${hex(RESULT.ok)}"></i>Passes BS 8110</span><span><i style="background:${hex(RESULT.fail)}"></i>Fails</span><span><i style="background:${hex(RESULT.none)}"></i>Not designed yet</span></div>` : ""}
+    ${rebarRail()}
     ${d.notes && d.notes.length ? `<div class="m3d-notes">${d.notes.map((n) => `<div class="issue info"><span class="ic">i</span><div class="m">${esc(n)}</div></div>`).join("")}</div>` : ""}
     <div class="rail-foot small muted">${count(d)}</div>`;
   el.querySelectorAll("input[name=m3dWork]").forEach((r) => r.onchange = () => { M.workLevel = +r.value; renderRail(); setTool3(M.tool); });
   el.querySelectorAll("[data-show]").forEach((c) => c.onchange = () => { M.show[c.dataset.show] = c.checked; applyVisibility(); });
   el.querySelector("#m3dUpTo").onchange = (e) => { M.upTo = +e.target.value; applyVisibility(); };
   el.querySelectorAll("#m3dColour button").forEach((b) => b.onclick = () => { M.colour = b.dataset.c; build(); renderRail(); });
+  bindRebarRail(el);
 }
 
 function count(d) {
@@ -678,7 +723,15 @@ function renderSide() {
   }
   const o = it.data, lv = M.data.levels[it.level];
   let body = "", acts = "";
-  if (it.kind === "column") {
+  if (it.kind === "bar") {
+    body = barPanel(o);
+    if (it.clash) {
+      const g = it.clash;
+      body = `<div class="issue error" style="cursor:default;margin-bottom:12px"><span class="ic">!</span><div class="m"><b>${esc(g.what)}</b>, ${g.count} place${g.count === 1 ? "" : "s"}.
+        ${g.at.length > 1 ? `<div style="margin-top:6px">${g.at.slice(0, 12).map((_, k) => `<button class="btn link small" data-clash="${M.clash}" data-at="${k}">${k + 1}</button>`).join("")}${g.count > g.at.length ? ` <span class="small muted">first ${g.at.length} shown</span>` : ""}</div>` : ""}</div></div>`
+        + body + `<h3>Against</h3><dl><dt>Bar</dt><dd><b>${esc(it.other.label)}</b>, mark ${esc(it.other.mark)} on ${esc(it.other.drawing)}</dd><dt>Member</dt><dd>${esc(it.other.member)}</dd></dl>`;
+    }
+  } else if (it.kind === "column") {
     const w = Math.min(o.b, o.h), l = Math.max(o.b, o.h);
     body = `<div class="kind">Column · ${esc(lv.name)} framing</div><h2>${esc(o.id)}</h2><dl>
       <dt>Grid</dt><dd>${esc(o.ref)}</dd><dt>Size</dt><dd>${o.b} × ${o.h} mm</dd>
@@ -738,8 +791,12 @@ function renderSide() {
   } else if (it.kind === "groundslab") {
     body = `<div class="kind">Ground floor</div><h2>Ground floor slab</h2><dl><dt>Slab</dt><dd>150 mm with BRC mesh A142</dd><dt>On</dt><dd>${o.hardcore} mm hardcore on well compacted earth filling</dd></dl>`;
   }
+  const own = it.kind !== "bar" ? ownersOf(it) : null;
+  if (own) acts = `<button class="btn small" id="m3Only">${M.bars ? "Its bars only" : "Show its bars"}</button>` + acts;
   el.innerHTML = `<div class="details">${body}<div class="acts" style="margin-top:14px"><button class="btn small" id="m3Zoom">Zoom to it</button>${acts}</div></div>`;
   const $id = (s) => document.getElementById(s);
+  el.querySelectorAll("[data-clash]").forEach((b) => b.onclick = () => showClash(+b.dataset.clash, +(b.dataset.at || 0)));
+  if ($id("m3Only")) $id("m3Only").onclick = async () => { M.isolate = own; if (!M.bars) await setBars(true); else { build(); renderRail(); } zoomToItem(it); };
   $id("m3Zoom").onclick = () => zoomToItem(it);
   if ($id("m3W")) $id("m3W").onchange = () => { const b = +$id("m3W").value; $id("m3L").innerHTML = opts(colLong(b), Math.min(Math.max(+$id("m3L").value, b), 4 * b)); };
   if ($id("m3Set")) $id("m3Set").onclick = () => {
@@ -831,6 +888,273 @@ function describe(it) {
     case "cap": return `Pile cap ${o.name}, ${o.n} piles`;
     case "pile": return `Pile, ${o.d} mm`;
     case "groundslab": return "Ground floor slab, 150 mm";
+    case "bar": return `${o.label} (mark ${o.mark}, ${o.drawing})`;
     default: return it.kind;
   }
+}
+
+/* ------------------------------------------------------------------ the reinforcement */
+
+/* A bar's centre line as a tube with a ring at every point of it, so every bend sits exactly where the detailing put
+   it (the bends come already rounded to the BS 8666 radius). Frames are carried along the bar (parallel transport),
+   so the tube does not twist. Scene metres. */
+function tube(points, radius, radial) {
+  const P = points.map((p) => W(p[0], p[1], p[2]));
+  const n = P.length;
+  if (n < 2) return null;
+  const T = P.map((p, i) => {
+    const a = i > 0 ? p.clone().sub(P[i - 1]).normalize() : null;
+    const b = i < n - 1 ? P[i + 1].clone().sub(p).normalize() : null;
+    return (a && b ? a.add(b) : (a || b)).normalize();
+  });
+  const N = new THREE.Vector3(0, 1, 0);
+  if (Math.abs(N.dot(T[0])) > 0.9) N.set(1, 0, 0);
+  N.sub(T[0].clone().multiplyScalar(N.dot(T[0]))).normalize();
+  const pos = [], nor = [], idx = [];
+  for (let i = 0; i < n; i++) {
+    if (i > 0) { N.sub(T[i].clone().multiplyScalar(N.dot(T[i]))); if (N.lengthSq() < 1e-12) N.set(0, 1, 0); N.normalize(); }
+    const B = new THREE.Vector3().crossVectors(T[i], N);
+    for (let j = 0; j < radial; j++) {
+      const a = (j / radial) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+      const d = new THREE.Vector3().addScaledVector(N, c).addScaledVector(B, s);
+      pos.push(P[i].x + d.x * radius, P[i].y + d.y * radius, P[i].z + d.z * radius);
+      nor.push(d.x, d.y, d.z);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < radial; j++) {
+    const a = i * radial + j, b = i * radial + ((j + 1) % radial), c = a + radial, d = b + radial;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+function barTone(set) {
+  if (M.barColour === "layer") return LAYER_TONES[set.layer] ?? 0x888888;
+  if (M.barColour === "element") return EL_TONES[set.el] ?? 0x888888;
+  return set.kind === "R" ? LINK_TONE : (BAR_TONES[set.dia] ?? 0x666666);
+}
+
+function barSets() {
+  if (!M.rebar) return [];
+  return M.rebar.sets.filter((s) => M.barShow[s.el] && (!M.isolate || s.owners.some((o) => M.isolate.some((q) => o.startsWith(q)))));
+}
+
+function buildRebar(group) {
+  M.barPick = [];
+  if (!M.bars || !M.rebar) return;
+  const mats = {};
+  const mat = (tone) => mats[tone] || (mats[tone] = new THREE.MeshStandardMaterial({ color: tone, roughness: 0.45, metalness: 0.35 }));
+  const singles = {};                                     // one merged mesh per colour for bars that occur once
+  const m4 = new THREE.Matrix4();
+  for (const set of barSets()) {
+    const g = tube(set.path, Math.max(set.dia, 6) / 2000, set.dia >= 16 ? 8 : 6);
+    if (!g) continue;
+    const tone = barTone(set);
+    if (set.at.length === 1) {
+      const a = set.at[0];
+      if (a[0] || a[1] || a[2]) g.translate(a[0] / 1000, a[2] / 1000, -a[1] / 1000);
+      (singles[tone] = singles[tone] || []).push([g, set]);
+      continue;
+    }
+    const im = new THREE.InstancedMesh(g, mat(tone), set.at.length);
+    set.at.forEach((a, i) => { m4.makeTranslation(a[0] / 1000, a[2] / 1000, -a[1] / 1000); im.setMatrixAt(i, m4); });
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    im.userData.set = set;
+    im.userData.level = set.level >= 0 ? set.level : null;
+    group.add(im);
+    M.barPick.push(im);
+  }
+  for (const [tone, items] of Object.entries(singles)) {
+    const geoms = items.map(([g]) => g);
+    const merged = mergeGeometries(geoms, false);
+    const ranges = [];
+    let at = 0;
+    for (const [g, set] of items) { const tris = g.index.count / 3; ranges.push([at, at + tris, set]); at += tris; }
+    geoms.forEach((g) => g.dispose());
+    const mesh = new THREE.Mesh(merged, mat(+tone));
+    mesh.userData.ranges = ranges;
+    group.add(mesh);
+    M.barPick.push(mesh);
+  }
+}
+
+/* the set a triangle of a merged mesh belongs to */
+function setOfFace(mesh, face) {
+  const r = mesh.userData.ranges || [];
+  let lo = 0, hi = r.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (face < r[mid][0]) hi = mid - 1; else if (face >= r[mid][1]) lo = mid + 1; else return r[mid][2];
+  }
+  return null;
+}
+
+/* the concrete see-through, so the bars inside show */
+function ghostConcrete() {
+  for (const m of M.pick) {
+    if (!m.material || m.userData.item.kind === "wall") continue;
+    m.material.transparent = true;
+    m.material.opacity = 0.14;
+    m.material.depthWrite = false;
+    m.renderOrder = 3;
+    m.castShadow = false;
+  }
+  if (M.groups.walls) M.groups.walls.visible = false;
+}
+
+/* the bar picked, drawn over the rest in the selection colour (every bar of its set) */
+function showBarSelection() {
+  if (M.barSel) { M.scene.remove(M.barSel); M.barSel.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); M.barSel = null; }
+  if (M.clashMarks && !(M.sel && M.sel.clash)) { M.scene.remove(M.clashMarks); M.clashMarks = null; M.clash = null; }
+  if (!M.sel || M.sel.kind !== "bar") return;
+  const set = M.sel.data;
+  const g = tube(set.path, Math.max(set.dia, 6) / 2000 * 1.6, 10);
+  if (!g) return;
+  const im = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false, transparent: true, opacity: 0.9 }), set.at.length);
+  const m4 = new THREE.Matrix4();
+  set.at.forEach((a, i) => { m4.makeTranslation(a[0] / 1000, a[2] / 1000, -a[1] / 1000); im.setMatrixAt(i, m4); });
+  im.renderOrder = 20;
+  M.barSel = im;
+  M.scene.add(im);
+  if (M.sel.other) {
+    const o = M.sel.other, g2 = tube(o.path, Math.max(o.dia, 6) / 2000 * 1.6, 10);
+    if (g2) {
+      const im2 = new THREE.InstancedMesh(g2, new THREE.MeshBasicMaterial({ color: 0x00b3ff, depthTest: false, transparent: true, opacity: 0.85 }), o.at.length);
+      o.at.forEach((a, i) => { m4.makeTranslation(a[0] / 1000, a[2] / 1000, -a[1] / 1000); im2.setMatrixAt(i, m4); });
+      im2.renderOrder = 20;
+      im.add(im2);
+    }
+  }
+}
+
+async function loadRebar() {
+  try {
+    M.rebar = await api("GET", "/api/rebar3d");
+  } catch (e) { toast(e.message, true); M.rebar = { sets: [], stale: e.message }; }
+}
+
+async function setBars(on) {
+  M.bars = on;
+  const busy = document.getElementById("m3dLoading");
+  if (on && !M.rebar) {
+    busy.hidden = false;
+    busy.textContent = "Loading the reinforcement…";
+    await loadRebar();
+    busy.hidden = true;
+    busy.textContent = "Building the model…";
+  }
+  build();
+  renderRail();
+  renderSide();
+}
+
+/* the owners a concrete member's bars are filed under (detailing.rebar3d) */
+function ownersOf(it) {
+  const d = it.data || {};
+  switch (it.kind) {
+    case "beam": return [`${it.level}|${d.key}`];
+    case "column": return [`${it.level}|${d.key}`, ...(it.level === 0 ? [`-1|${d.key}`] : [])];
+    case "slab": return [`${it.level}|${d.key}`];
+    case "stair": return [`stair|${d.name}|`];
+    case "pad": return [`fdn|${d.ref}`];
+    case "raft": return ["fdn|RAFT"];
+    case "wall": case "groundslab": case "pile": return null;
+    default: return d.name ? [`fdn|${d.name}`] : null;
+  }
+}
+
+function rebarRail() {
+  const r = M.rebar;
+  const hex = (n) => "#" + n.toString(16).padStart(6, "0");
+  let legend = "";
+  if (M.bars && r && r.sets.length) {
+    if (M.barColour === "size") {
+      const sizes = [...new Set(r.sets.map((s) => (s.kind === "R" ? "R" : "Y") + s.dia))]
+        .sort((a, b) => (a[0] === b[0] ? parseInt(a.slice(1), 10) - parseInt(b.slice(1), 10) : a[0] === "Y" ? -1 : 1));
+      legend = sizes.map((z) => `<span><i style="background:${hex(z[0] === "R" ? LINK_TONE : (BAR_TONES[+z.slice(1)] ?? 0x666666))}"></i>${z}${z[0] === "R" ? " links and ties" : ""}</span>`).join("");
+    } else if (M.barColour === "layer") {
+      legend = [["B", "Bottom (B1, B2)"], ["T", "Top (T1, T2)"], ["L", "Links and ties"], ["M", "Column main bars"]]
+        .map(([k, l]) => `<span><i style="background:${hex(LAYER_TONES[k])}"></i>${l}</span>`).join("");
+    } else {
+      legend = Object.entries(EL_TONES).map(([k, t]) => `<span><i style="background:${hex(t)}"></i>${k[0].toUpperCase() + k.slice(1)}s</span>`).join("");
+    }
+  }
+  const total = r ? r.sets.reduce((a, s) => a + s.at.length, 0) : 0;
+  const kg = r ? r.sets.reduce((a, s) => a + s.at.length * s.length / 1000 * s.dia * s.dia / 162, 0) : 0;
+  const made = r && r.made ? new Date(r.made).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+  return `<h3>Reinforcement</h3>
+    <label class="check"><input type="checkbox" id="m3Bars" ${M.bars ? "checked" : ""}> Show the bars of the detail drawings</label>
+    ${M.bars ? `
+      ${r && r.stale ? `<div class="issue warning" style="margin-top:8px;cursor:default"><span class="ic">!</span><div class="m">${esc(r.stale)}</div></div>` : ""}
+      ${r && r.sets.length ? `<label class="check" style="margin-top:6px"><input type="checkbox" id="m3Ghost" ${M.ghost ? "checked" : ""}> See-through concrete</label>
+      <div class="toggles" style="margin-top:6px">${Object.keys(M.barShow).map((k) => `<label><input type="checkbox" data-bars="${k}" ${M.barShow[k] ? "checked" : ""}>${k[0].toUpperCase() + k.slice(1)} bars</label>`).join("")}</div>
+      <div class="small muted" style="margin:8px 2px 4px">Colour the bars by</div>
+      <div class="seg" id="m3BarColour">${[["size", "Size"], ["layer", "Layer"], ["element", "Element"]].map(([k, l]) => `<button data-c="${k}" class="${M.barColour === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="m3d-legend">${legend}</div>
+      ${M.isolate ? `<button class="btn small wide" id="m3AllBars" style="margin-top:8px">Show every member's bars</button>` : ""}
+      ${clashRail(r)}
+      <div class="small muted" style="margin-top:8px">${total.toLocaleString("en-GB")} bars, ${Math.round(kg).toLocaleString("en-GB")} kg, from the drawings made ${made}. Click a bar for its schedule entry.</div>` : ""}` : ""}`;
+}
+
+function bindRebarRail(el) {
+  const q = (s) => el.querySelector(s);
+  if (q("#m3Bars")) q("#m3Bars").onchange = (e) => setBars(e.target.checked);
+  if (q("#m3Ghost")) q("#m3Ghost").onchange = (e) => { M.ghost = e.target.checked; build(); };
+  el.querySelectorAll("[data-bars]").forEach((c) => c.onchange = () => { M.barShow[c.dataset.bars] = c.checked; build(); });
+  el.querySelectorAll("#m3BarColour button").forEach((b) => b.onclick = () => { M.barColour = b.dataset.c; build(); renderRail(); });
+  if (q("#m3AllBars")) q("#m3AllBars").onclick = () => { M.isolate = null; build(); renderRail(); renderSide(); };
+  el.querySelectorAll("[data-clash]").forEach((b) => b.onclick = () => showClash(+b.dataset.clash, +(b.dataset.at || 0)));
+}
+
+/* the clash check (detailing.rebar3d.clashes): where bars of the drawings occupy the same space */
+function clashRail(r) {
+  const cl = (r && r.clashes) || [];
+  if (!cl.length) return r && r.sets.length ? `<h3>Bar clashes</h3><div class="small" style="color:var(--ok)">No bars occupy the same space.</div>` : "";
+  const total = cl.reduce((a, g) => a + g.count, 0);
+  return `<h3>Bar clashes <b class="m3d-count">${total.toLocaleString("en-GB")}</b></h3>
+    <div class="small muted" style="margin-bottom:6px">Places where two bars of the drawings would occupy the same space (closer than three quarters of their radii). Click one to fly to it.</div>
+    <div class="m3d-clashes">${cl.map((g, i) => `<button class="m3d-clash ${M.clash === i ? "on" : ""}" data-clash="${i}">
+      <span class="n">${g.count}</span><span class="w">${esc(g.what)}<small>${esc(r.sets[g.a].label)} · ${esc(r.sets[g.b].label)}</small></span></button>`).join("")}</div>`;
+}
+
+function showClash(i, k = 0) {
+  const r = M.rebar, g = r && r.clashes && r.clashes[i];
+  if (!g) return;
+  M.clash = i;
+  M.isolate = null;
+  build();
+  if (M.clashMarks) { M.scene.remove(M.clashMarks); M.clashMarks = null; }
+  const grp = new THREE.Group();
+  const geo = new THREE.SphereGeometry(0.016, 14, 10);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xff2d55, depthTest: false, transparent: true, opacity: 0.85 });
+  for (const p of g.at) { const m = new THREE.Mesh(geo, mat); m.position.copy(W(...p)); m.renderOrder = 30; grp.add(m); }
+  M.clashMarks = grp;
+  M.scene.add(grp);
+  M.sel = { kind: "bar", level: r.sets[g.a].level, data: r.sets[g.a], other: r.sets[g.b], clash: g };
+  highlight();
+  const p = g.at[k % g.at.length];
+  M.look(p[0], p[1], p[2], 0.9);
+  renderRail();
+  renderSide();
+}
+
+function barPanel(set) {
+  const kg = set.at.length * set.length / 1000 * set.dia * set.dia / 162;
+  const dims = ["A", "B", "C", "D", "E"].filter((k) => set.dims[k]).map((k) => `${k} ${set.dims[k].toLocaleString("en-GB")}`).join(", ");
+  const ELN = { beam: "Beam", column: "Column", slab: "Slab", stair: "Staircase", foundation: "Foundation" };
+  const LAYERS = { B: "Bottom", B1: "Bottom, outer (B1)", B2: "Bottom, inner (B2)", T: "Top", T1: "Top, outer (T1)", T2: "Top, inner (T2)", L: "Links / ties", M: "Main (vertical)" };
+  return `<div class="kind">Reinforcement · ${ELN[set.el] || ""}</div><h2>${esc(set.label)}</h2><dl>
+    <dt>Bar mark</dt><dd><b>${esc(set.mark)}</b> on drawing ${esc(set.drawing)}</dd>
+    <dt>Member</dt><dd>${esc(set.member)}</dd>
+    <dt>Bar</dt><dd>${set.kind === "R" ? "R (mild steel) " : "Y (high yield) "}${set.dia} mm</dd>
+    <dt>Shape code</dt><dd>${esc(set.shape)} (BS 8666)${dims ? `: ${dims} mm` : ""}</dd>
+    <dt>Cutting length</dt><dd>${set.length.toLocaleString("en-GB")} mm</dd>
+    <dt>Here</dt><dd>${set.at.length} bar${set.at.length === 1 ? "" : "s"}, ${(set.at.length * set.length / 1000).toFixed(1)} m, ${kg.toFixed(1)} kg</dd>
+    <dt>Layer</dt><dd>${LAYERS[set.layer] || esc(set.layer)}</dd></dl>
+    <div class="why">The bar as detail drawing ${esc(set.drawing)} places and schedules it: bends at the BS 8666 minimum radius, positions at the drawing's spacing. To change it, change the design or the GA and make the drawings again.</div>`;
 }

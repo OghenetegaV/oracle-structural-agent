@@ -117,6 +117,23 @@ On the left:
 
 The **Column**, **Beam** and **Slab** tools add or remove members on the level ticked on the left: click a grid intersection, a grid segment or a bay. These are the same edits as on the General arrangement step, so the plans, the 3D model and the drawings always agree, and Undo works across them. A member resized since the design ran is shown grey until you run the design again. Piles are drawn 6 m long; their real length comes from the site investigation.
 
+**Reinforcement in 3D.** Once the detail drawings are made (Details step), tick **Show the bars of the detail drawings**. Every bar of every drawing appears in place:
+- the beams' bars and links;
+- the columns' starters, main bars (cranked at each lap) and links;
+- the slabs' mats with their bent ends;
+- the staircases' bars;
+- the foundations' mats, strip and ground beam bars.
+
+The bars are the drawings' own, not drawn again. Bends are at the BS 8666 minimum radius, and the bars sit at the drawing's spacing and cover. So the 3D bars, the drawings and the bar schedules agree bar for bar. Click any bar to see its schedule entry: mark, drawing, size, shape code and dimensions, cutting length, number and weight. Click a concrete member and press **Its bars only** to look at one member's cage. The concrete turns see-through so the bars show (untick it to see the concrete solid). You can colour the bars by size, by layer (bottom, top, links) or by element.
+
+If you change the GA or run the design again after making the drawings, Studio says so: make the drawings again to see the bars as they now are.
+
+**Bar clashes.** Each time the drawings are made, Studio checks every bar against every other. It lists the places where two bars would occupy the same space: centre lines closer than three quarters of their radii.
+- Bars that only touch as they should are not clashes: a link on its bars, laps side by side, the layers of a mat, a cranked lap.
+- Typical clashes are beam bars meeting column bars in a joint, and the top bars of two beams crossing at a corner.
+
+Click a clash to fly to it, with the two bars highlighted (orange and blue). Each one is a place the detailing needs a decision before the steel fixer meets it on site.
+
 ### 5. Design (STAAD.Pro and BS 8110)
 Check the **design basis** on the left: concrete and steel grades, covers, floor-to-floor heights, how deep the foundations are, and the loads (finishes, partitions, imposed, roof, walls). It is saved as you type.
 
