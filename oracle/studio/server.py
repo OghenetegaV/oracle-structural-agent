@@ -603,7 +603,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                 results = design_mod.load_results(p)
                 if results is not None and results.get("elements") is not None:
                     results["elements"]["stairs"] = design_mod.stair_elements(p, results, basis_of(p))
-                    design_mod.results_path(p).write_text(json.dumps(results, indent=1), encoding="utf-8")
+                    design_mod.results_path(p).write_text(design_mod.to_json(results), encoding="utf-8")
                 return {"decisions": p.decisions, "results": results, **changed()}
         if key in ("foundation", "foundation_boundary", "no_wall"):
             # the foundation system, the site boundary's grid lines, the first-floor beams with no wall under them:
@@ -618,7 +618,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                 results = design_mod.load_results(p)
                 if results is not None and results.get("elements") is not None:
                     results["elements"]["foundation"], results["elements"]["footings"] =                         design_mod.foundation_elements(p, results, basis_of(p))
-                    design_mod.results_path(p).write_text(json.dumps(results, indent=1), encoding="utf-8")
+                    design_mod.results_path(p).write_text(design_mod.to_json(results), encoding="utf-8")
                 return {"decisions": p.decisions, "results": results, **changed()}
         if not key.startswith("beam:"):
             raise HTTPException(400, "Decisions are about beams, stairs and the foundation.")
@@ -701,7 +701,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                 "design_ran": (results or {}).get("ran"), "stages": details_mod.STAGES}
 
     INFO_FIELDS = ("title", "location", "project_code", "drawn_by", "drawn_date", "checked_by", "checked_date", "approved_by",
-                   "approved_date")
+                   "approved_date", "client", "engineer", "coren")
 
     @app.get("/api/project/info")
     def project_info():
@@ -788,6 +788,37 @@ def create_app(state: Optional[State] = None) -> FastAPI:
 
     # --- export --------------------------------------------------------------------------------------------
 
+    def calcs_path(p) -> Path:
+        return PROJECT_DIR / "exports" / f"{p.sheet.source.stem} - design calculations.pdf"
+
+    @app.post("/api/export/calcs")
+    def export_calcs():
+        """The design calculation sheets (oracle.studio.calcsheets) as a PDF, made from the last design run."""
+        from . import calcsheets
+        p = state.require()
+        results = design_mod.load_results(p)
+        if not results or not results.get("levels"):
+            raise HTTPException(400, "Run the analysis and design first (the Design step).")
+
+        def work(progress):
+            with state.lock:
+                why = details_mod.stale(p, results)
+                out = calcs_path(p)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                progress("Writing the calculation sheets", "")
+                made = calcsheets.make(p, results, basis_of(p), out, stale=why,
+                                       progress=lambda n, t: progress("Writing the calculation sheets", f"sheet {n} of {t}"))
+            return {"sheets": made["sheets"], "status": made["status"], "failed": made["failed"], "file": out.name}
+        return start_job("calcs", work)
+
+    @app.get("/api/export/calcs.pdf")
+    def export_calcs_pdf():
+        p = state.require()
+        out = calcs_path(p)
+        if not out.exists():
+            raise HTTPException(404, "Make the calculation sheets first.")
+        return FileResponse(out, filename=out.name, media_type="application/pdf")
+
     @app.get("/api/export/dxf")
     def export(with_architecture: bool = True):
         p = state.require()
@@ -829,6 +860,17 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     @app.get("/")
     def index():
         return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.middleware("http")
+    async def fresh_pages(request: Request, call_next):
+        """The browser checks Studio's page and its scripts and styles with the server every time (a quick "not
+        modified" when nothing has changed), so after an update it never runs yesterday's files against today's
+        server."""
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/web/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     app.mount("/web", StaticFiles(directory=WEB), name="web")
     return app

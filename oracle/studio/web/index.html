@@ -235,7 +235,7 @@
 
   <section class="screen" id="screen-export">
     <div class="export">
-      <h1>Export the GA</h1>
+      <h1>Export</h1>
       <p class="lead" id="exportLead"></p>
       <div class="export-grid">
         <div class="card export-card">
@@ -248,6 +248,12 @@
           <h3>Pictures of each level (PNG)</h3>
           <p class="muted">High-resolution images to share or mark up.</p>
           <div id="pngLinks" class="link-list"></div>
+        </div>
+        <div class="card export-card">
+          <h3>Design calculations (PDF)</h3>
+          <p class="muted">The calculation sheets for approval: A4, Ref / Calculations / Output, with the cover (engineer, COREN number, seal), design basis, loads, the STAAD analysis, every slab, beam, column, footing and stair, the schedules and the STAAD input. From the last design run.</p>
+          <button class="btn primary" id="calcsBtn">Make the calculation sheets</button>
+          <div class="small" id="calcsState" style="margin-top:8px"></div>
         </div>
         <div class="card export-card">
           <h3>Element schedule (CSV)</h3>

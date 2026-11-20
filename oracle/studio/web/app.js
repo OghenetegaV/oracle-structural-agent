@@ -1546,6 +1546,18 @@ function renderExport() {
   const upd = () => $("#dxfLink").href = `/api/export/dxf?with_architecture=${$("#withArch").checked}`;
   $("#withArch").onchange = upd; upd();
   $("#pngLinks").innerHTML = S.snap.levels.map((l) => `<a class="btn small" href="/api/export/png?plan=${l.plan_id}">${esc(l.name)} framing</a>`).join("");
+  $("#calcsBtn").onclick = makeCalcs;
+}
+
+/* the design calculation sheets (oracle/studio/calcsheets.py): made as a job, then downloaded */
+async function makeCalcs() {
+  if (S.job) return;
+  const st = $("#calcsState");
+  try {
+    const r = await runJob(api("POST", "/api/export/calcs"));
+    st.innerHTML = `${r.sheets} sheets. ${r.status ? `<b style="color:var(--err)">${esc(r.status)}</b>: every sheet is marked so until the design passes and is current.` : `<b style="color:var(--ok)">Ready for checking and signing.</b>`}
+      <div style="margin-top:6px"><a class="btn small" href="/api/export/calcs.pdf?t=${Date.now()}">Download ${esc(r.file)}</a></div>`;
+  } catch (e) { toast(e.message, true); }
 }
 
 /* ------------------------------------------------------------------ boot */

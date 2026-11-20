@@ -37,7 +37,8 @@ async function renderDrawings() {
    empty unless given. Edits go straight into the drawings already made (their title blocks are rewritten). */
 const TB_FIELDS = [["title", "Project title", "text"], ["location", "Location", "text"], ["project_code", "Project code", "text"],
   ["drawn_by", "Drawn by", "text"], ["drawn_date", "Date", "date"], ["checked_by", "Checked by", "text"], ["checked_date", "Date", "date"],
-  ["approved_by", "Approved by", "text"], ["approved_date", "Date", "date"]];
+  ["approved_by", "Approved by", "text"], ["approved_date", "Date", "date"],
+  ["client", "Client", "text"], ["engineer", "Responsible engineer", "text"], ["coren", "COREN registration no.", "text"]];
 const toIso = (v) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
 const fromIso = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
 
@@ -52,7 +53,9 @@ function titleBlockCard() {
       <div class="tb-row">${field(TB_FIELDS[1])}${field(TB_FIELDS[2])}</div>
       <div class="tb-row">${field(TB_FIELDS[3])}${field(TB_FIELDS[4])}</div>
       <div class="tb-row">${field(TB_FIELDS[5])}${field(TB_FIELDS[6])}</div>
-      <div class="tb-row">${field(TB_FIELDS[7])}${field(TB_FIELDS[8])}</div></div>
+      <div class="tb-row">${field(TB_FIELDS[7])}${field(TB_FIELDS[8])}</div>
+      ${field(TB_FIELDS[9])}
+      <div class="tb-row">${field(TB_FIELDS[10])}${field(TB_FIELDS[11])}</div></div>
     <p class="muted small" style="margin:8px 0 0">Changes go straight into every sheet of the drawings already made; nothing is redesigned. The company and client logo boxes are left empty for you. <span id="tbSaved"></span></p></details>`;
 }
 

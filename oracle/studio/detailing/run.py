@@ -172,12 +172,14 @@ def run(project, results: dict, basis, progress: Optional[Callable] = None, out_
         found = []
         logging.getLogger(__name__).warning("The bar clash check failed: %s", exc)
     (out_dir / REBAR_FILE).write_text(json.dumps({"made": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                                  "design_ran": results.get("ran"), "sets": sets, "clashes": found}),
+                                                  "design_ran": results.get("ran"), "sets": sets, "clashes": found},
+                                                 default=lambda v: v.item() if hasattr(v, "item") else str(v)),
                                       encoding="utf-8")
     manifest = {"made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "design_ran": results.get("ran"),
                 "drawings": drawings, "total_kg": round(sum(d["total_kg"] for d in drawings), 1),
                 "footings": [{"ref": p.ref, "type": p.type, "B": p.B, "h": p.h} for p in pads]}
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    from ..design import _plain
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1, default=_plain), encoding="utf-8")
     _zip(project, out_dir, manifest)
     return manifest
 

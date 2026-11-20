@@ -155,3 +155,68 @@ class Model3D(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@tier("unit")
+class LockedFilesAndFreshPages(unittest.TestCase):
+    """A model open in STAAD.Pro (which locks it) does not stop the next run; the browser never runs stale files."""
+
+    def test_a_locked_model_is_written_under_another_name(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = Project(open_sheet(build_drawing(Path(tmp.name) / "two storey.dxf")))
+        for lv in p.levels:
+            frame(lv.ga, p.grid)
+        real = Path.write_text
+        calls = []
+
+        def locked_once(self_, *a, **k):
+            calls.append(self_.name)
+            if len(calls) == 1:
+                raise PermissionError(13, "Permission denied", str(self_))
+            return real(self_, *a, **k)
+        with mock.patch.object(project_mod, "PROJECT_DIR", Path(tmp.name)), mock.patch.object(Path, "write_text", locked_once):
+            _model, std = design.prepare(p, DesignBasis())
+        self.assertEqual(calls[0], "two_storey.std")
+        self.assertEqual(std.name, "two_storey_2.std")
+        self.assertTrue(std.exists())
+
+    def test_opening_in_staad_opens_a_copy(self):
+        from oracle.studio import staad
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        std = Path(tmp.name) / "m.std"
+        std.write_text("STAAD SPACE", encoding="ascii")
+        with mock.patch.object(staad, "find_gui", return_value="staad.exe"), mock.patch.object(staad.subprocess, "Popen") as po:
+            self.assertTrue(staad.open_in_staad(std))
+        opened = Path(po.call_args[0][0][1])
+        self.assertNotEqual(opened, std)
+        self.assertEqual(opened.parent.name, "opened")
+        self.assertEqual(opened.read_text(encoding="ascii"), "STAAD SPACE")
+
+    def test_the_page_and_its_files_are_checked_every_time(self):
+        from fastapi.testclient import TestClient
+        from oracle.studio import server
+        c = TestClient(server.create_app(server.State()))
+        for url in ("/", "/web/model3d.js", "/web/style.css"):
+            r = c.get(url)
+            self.assertEqual(r.status_code, 200, url)
+            self.assertEqual(r.headers.get("cache-control"), "no-cache", url)
+
+
+@tier("unit")
+class NumpyNumbers(unittest.TestCase):
+    """Positions read from a drawing can be numpy numbers; the design results must still save."""
+
+    def test_grid_positions_are_plain_numbers(self):
+        import numpy as np
+        from oracle.studio.grid import Axis
+        a = Axis("1", "V", np.float64(3100.0), np.float64(0.0), np.float64(9000.0))
+        self.assertIs(type(a.pos), float)
+        self.assertIs(type(a.pos > 15.0), bool)
+
+    def test_results_with_numpy_values_still_save(self):
+        import json
+        import numpy as np
+        text = design.to_json({"slender": np.bool_(True), "n": np.int64(4), "x": np.float64(1.5)})
+        self.assertEqual(json.loads(text), {"slender": True, "n": 4, "x": 1.5})

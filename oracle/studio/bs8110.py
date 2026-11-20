@@ -357,7 +357,7 @@ def design_column(N: float, Mx: float, My: float, b: float, h: float, lo: float,
     r.line(f"Section {int(b)} × {int(h)} mm, cover {m.cover_column:g} mm; N = {N:.0f} kN, Mx = {Mx:.1f} kNm, My = {My:.1f} kNm")
     le = beta_eff * lo
     lam = max(le / h, le / b)
-    r.slender = lam > 15.0
+    r.slender = bool(lam > 15.0)
     r.line(f"Effective height le = β lo = {beta_eff} × {lo:.0f} = {le:.0f} mm (braced, Table 3.19{', pinned foot' if beta_eff >= 0.95 else ''}); le/h = {lam:.1f} "
            f"{'> 15: slender' if r.slender else '≤ 15: short'} (cl 3.8.1.3)")
     Nn = N * 1e3

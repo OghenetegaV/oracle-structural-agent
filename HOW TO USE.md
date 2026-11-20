@@ -220,6 +220,30 @@ How each drawing is made is written down in plain English in `oracle/studio/skil
 - **GA drawing (DXF)**: every framing level side by side on standard `S-` layers (grid, columns, beams with tags, slab panels, titles and a schedule), with the architecture as a faded underlay if you want it.
 - **Pictures (PNG)** of each level, to share or mark up.
 - **Schedule (CSV)** of every element, for Excel.
+- **Design calculations (PDF)** for approval. Press **Make the calculation sheets**. Studio writes the calculations of the last design run as A4 calculation sheets in the standard form.
+
+  Every sheet has:
+  - a heading block: project, job number, part of the structure, sheet n of N, made by, checked by, dates;
+  - three columns: **Ref** (the BS 8110 clause or table), **Calculations**, and **Output** (the bars provided, and OK or NOT OK where a value is checked against its limit).
+
+  The set, in order:
+  - the cover, with the client, the responsible engineer, their COREN registration number, and a box for the seal and signature;
+  - the contents;
+  - the design basis: codes, materials, covers, assumptions;
+  - the loads;
+  - the analysis: the STAAD.Pro model, its notes and every support reaction;
+  - every slab panel, beam, column, footing and staircase, each ending with what is adopted;
+  - the beam and column schedules;
+  - the STAAD.Pro input as an appendix.
+
+  Fill in the client, responsible engineer and COREN number in the title block on the Details step. The sheets use the same project title, job number and names as the drawings.
+
+  **Approval-ready only when the design is.** If any member fails, or the GA has changed since the design ran, every sheet is marked **NOT FOR APPROVAL** and the cover lists the failing members. Run the design again until everything passes, then make the sheets again.
+
+  **Before you sign.** The sheets state the assumptions you must confirm in highlighted boxes:
+  - that the structure is braced (no wind load is analysed);
+  - the covers for the exposure and fire rating;
+  - any load the STAAD model could not place.
 
 ## About the sizes
 

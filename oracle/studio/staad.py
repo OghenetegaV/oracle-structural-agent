@@ -596,7 +596,10 @@ def _run_once(engine: str, std: Path, start: float, timeout: float, progress) ->
             if anl.exists():
                 text = anl.read_text(encoding="latin-1", errors="replace")
                 if "END OF THE STAAD.Pro RUN" in text and "Copyright" in text:
-                    shutil.copyfile(anl, std.with_suffix(".ANL"))
+                    try:
+                        shutil.copyfile(anl, std.with_suffix(".ANL"))
+                    except PermissionError:
+                        pass                        # the report beside it is open in STAAD.Pro: the run stands
                     return text
             if proc.poll() is not None and not anl.exists():
                 raise _Stalled("stopped without writing an analysis report")
@@ -622,10 +625,17 @@ def _run_once(engine: str, std: Path, start: float, timeout: float, progress) ->
 
 
 def open_in_staad(std: Path) -> bool:
+    """Open the model in the STAAD.Pro interface: a copy of it (in "opened", beside it, stamped with the time), so the
+    file STAAD.Pro then locks is never the one Studio writes and analyses on the next run."""
+    import shutil
     gui = find_gui()
     if not gui:
         return False
-    subprocess.Popen([gui, str(std)], cwd=str(std.parent))
+    folder = std.parent / "opened"
+    folder.mkdir(exist_ok=True)
+    copy = folder / f"{std.stem}_{time.strftime('%Y%m%d_%H%M%S')}.std"
+    shutil.copyfile(std, copy)
+    subprocess.Popen([gui, str(copy)], cwd=str(folder))
     return True
 
 

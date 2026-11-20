@@ -612,7 +612,8 @@ class Project:
                 "design_basis": self.basis, "info": self.info, "decisions": self.decisions, "mode": self.mode, "mode_chosen": self.mode_chosen, "roof": self.roof,
                 "extra_axes": self.extra_axes, "removed_axes": self.removed_axes, "renamed_axes": self.renamed_axes}
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        from .design import _plain
+        tmp.write_text(json.dumps(data, indent=1, default=_plain), encoding="utf-8")
         tmp.replace(path)
         return path
 

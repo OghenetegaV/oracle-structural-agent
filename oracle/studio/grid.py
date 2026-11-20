@@ -47,6 +47,11 @@ class Axis:
     lo: float
     hi: float
 
+    def __post_init__(self):
+        # plain numbers: positions read from a drawing can arrive as numpy numbers, and everything measured from
+        # them (true/false comparisons included) would then be numpy too, which the project's JSON cannot hold
+        self.pos, self.lo, self.hi = float(self.pos), float(self.lo), float(self.hi)
+
     def to_dict(self) -> dict:
         return {"label": self.label, "orient": self.orient, "pos": round(self.pos, 1), "lo": round(self.lo), "hi": round(self.hi)}
 

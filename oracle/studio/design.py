@@ -43,6 +43,19 @@ def work_dir(project) -> Path:
     return d
 
 
+def _plain(v):
+    """numpy numbers and true/false (from a drawing's geometry or a numpy calculation) as plain ones."""
+    item = getattr(v, "item", None)
+    if callable(item):
+        return item()
+    raise TypeError(f"Object of type {type(v).__name__} is not JSON serializable")
+
+
+def to_json(obj, indent: int = 1) -> str:
+    """The design results as JSON, whatever kind of number got into them."""
+    return json.dumps(obj, indent=indent, default=_plain)
+
+
 def results_path(project) -> Path:
     from .project import PROJECT_DIR
     return PROJECT_DIR / (project.sheet.source.stem + ".design.json")
@@ -173,9 +186,19 @@ def _mesh(b) -> str:
 def prepare(project, basis: DesignBasis) -> tuple:
     """(model, .std path) without running anything: for 'download the model' and 'open in STAAD'."""
     model = build_model(project, basis)
-    std = work_dir(project) / (project.sheet.source.stem.replace(" ", "_") + ".std")
-    std.write_text(write_std(model, basis, project.sheet.source.stem), encoding="ascii", errors="replace")
-    return model, std
+    text = write_std(model, basis, project.sheet.source.stem)
+    base = project.sheet.source.stem.replace(" ", "_")
+    # STAAD.Pro locks a model it has open: if the engineer has this one open there, write the model beside it under
+    # another name rather than fail (the open copy is left as it is)
+    for n in range(0, 50):
+        std = work_dir(project) / (base + (f"_{n + 1}" if n else "") + ".std")
+        try:
+            std.write_text(text, encoding="ascii", errors="replace")
+            return model, std
+        except PermissionError:
+            continue
+    raise PermissionError(f"Could not write the STAAD model in {work_dir(project)}: every name is locked. Close the "
+                          "models open in STAAD.Pro and try again.")
 
 
 def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_text: Optional[str] = None) -> dict:
@@ -195,7 +218,7 @@ def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_te
     say("Designing the slabs, footings and stairs", "BS 8110")
     out["elements"] = design_elements(project, basis, out)
     out["std"] = str(std)
-    results_path(project).write_text(json.dumps(out, indent=1), encoding="utf-8")
+    results_path(project).write_text(to_json(out), encoding="utf-8")
     return out
 
 
