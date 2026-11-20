@@ -193,6 +193,76 @@ function box(x0, y0, x1, y1, z0, z1, tone, item, group, opts) {
   return m;
 }
 
+/* The outline of a set of grid bays (rectangles that meet edge to edge): the edges no two bays share, chained into
+   loops, straight runs joined. Anticlockwise loops are outlines, clockwise ones holes (a void inside a panel). */
+function outline(rects) {
+  const key = (a, b) => `${a[0]},${a[1]}|${b[0]},${b[1]}`;
+  const edges = new Map();
+  for (const [x0, y0, x1, y1] of rects) {
+    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    for (let i = 0; i < 4; i++) {
+      const a = pts[i], b = pts[(i + 1) % 4];
+      if (edges.has(key(b, a))) edges.delete(key(b, a));       // shared with a neighbour: inside the panel
+      else edges.set(key(a, b), [a, b]);
+    }
+  }
+  const from = new Map();
+  for (const [a, b] of edges.values()) {
+    const k = `${a[0]},${a[1]}`;
+    if (!from.has(k)) from.set(k, []);
+    from.get(k).push(b);
+  }
+  const loops = [];
+  for (const [a0] of edges.values()) {
+    const k0 = `${a0[0]},${a0[1]}`;
+    if (!from.get(k0) || !from.get(k0).length) continue;
+    const loop = [a0];
+    let cur = a0;
+    for (let guard = 0; guard < 10000; guard++) {
+      const nexts = from.get(`${cur[0]},${cur[1]}`);
+      if (!nexts || !nexts.length) break;
+      const nxt = nexts.shift();
+      if (nxt[0] === a0[0] && nxt[1] === a0[1]) break;
+      loop.push(nxt);
+      cur = nxt;
+    }
+    // straight runs as one edge
+    const clean = loop.filter((p, i) => {
+      const a = loop[(i - 1 + loop.length) % loop.length], b = loop[(i + 1) % loop.length];
+      return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) !== 0;
+    });
+    if (clean.length >= 3) loops.push(clean);
+  }
+  return loops;
+}
+
+const area = (loop) => loop.reduce((s, p, i) => { const q = loop[(i + 1) % loop.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+
+/* a slab: its bays as one solid between two levels, outlined only round its own edges */
+function plate(rects, z0, z1, tone, item, group, opts) {
+  const loops = outline(rects);
+  const outer = loops.filter((l) => area(l) > 0), holes = loops.filter((l) => area(l) < 0);
+  const inside = (p, loop) => {
+    let c = false;
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      const [xi, yi] = loop[i], [xj, yj] = loop[j];
+      if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  const meshes = [];
+  for (const o of outer) {
+    const shape = new THREE.Shape(o.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)));
+    for (const h of holes) if (inside(h[0], o)) shape.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000))));
+    const g = new THREE.ExtrudeGeometry(shape, { depth: (z1 - z0) / 1000, bevelEnabled: false });
+    const m = solid(g, tone, item, group, opts);
+    m.rotation.x = -Math.PI / 2;                          // the plan's y away from the viewer, the depth upwards
+    m.position.y = z0 / 1000;
+    meshes.push(m);
+  }
+  return meshes;
+}
+
 /* a bar of section w × h from plan point a to b, top at z1 (beams, walls, ground beams) */
 function bar(a, b, w, z0, z1, tone, item, group, opts) {
   const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
@@ -236,8 +306,8 @@ function build() {
     for (const s of lv.slabs) {
       const it = { kind: "slab", level: k, data: s };
       const tone = toneFor("slab", it);
-      // one solid per panel: the bays it covers, merged where they share edges (outer edges only drawn)
-      for (const r of s.rects) box(r[0], r[1], r[2], r[3], s.z1 - s.t, s.z1, tone, it, slabs, { offset: 1 });
+      // one solid per panel: the bays it covers merged into one outline, so only the panel's own edges are drawn
+      plate(s.rects, s.z1 - s.t, s.z1, tone, it, slabs, { offset: 1 });
     }
   });
 
@@ -304,7 +374,7 @@ function build() {
   const gs = grp("groundslab");
   if (d.ground) {
     const it = { kind: "groundslab", level: -1, data: d.ground };
-    for (const r of d.ground.rects) box(r[0], r[1], r[2], r[3], d.ground.z0, d.ground.z1, TONES.groundslab, it, gs, { offset: 2 });
+    plate(d.ground.rects, d.ground.z0, d.ground.z1, TONES.groundslab, it, gs, { offset: 2 });
   }
 
   buildRebar(grp("rebar"));
@@ -820,7 +890,66 @@ function renderSide() {
 
 /* ------------------------------------------------------------------ events */
 
+/* The side panels: drag the edge of the view to resize either one, double-click it or use its arrow to hide it, and
+   Immersive (I) to hide both. Kept for next time in this browser. */
+const PANELS_KEY = "oracle.m3d.panels";
+const PANEL_LIMITS = { l: [180, 520], r: [260, 680] };
+
+function panels() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(PANELS_KEY) || "null"); } catch { p = null; }
+  return { l: 250, r: 360, foldL: false, foldR: false, ...(p || {}) };
+}
+
+function applyPanels(p) {
+  const el = document.querySelector("#screen-model .m3d");
+  el.style.setProperty("--m3d-l", `${p.l}px`);
+  el.style.setProperty("--m3d-r", `${p.r}px`);
+  el.classList.toggle("fold-l", p.foldL);
+  el.classList.toggle("fold-r", p.foldR);
+  if (p.foldL) el.style.removeProperty("--m3d-l");
+  if (p.foldR) el.style.removeProperty("--m3d-r");
+  const fl = document.getElementById("m3dFoldL"), fr = document.getElementById("m3dFoldR");
+  fl.title = p.foldL ? "Show the left panel" : "Hide the left panel";
+  fr.title = p.foldR ? "Show the right panel" : "Hide the right panel";
+  document.getElementById("m3dImmersive").classList.toggle("active", p.foldL && p.foldR);
+  try { localStorage.setItem(PANELS_KEY, JSON.stringify(p)); } catch { /* this session only */ }
+  M.panels = p;
+}
+
+function bindPanels() {
+  applyPanels(panels());
+  const drag = (handle, side) => {
+    handle.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      handle.setPointerCapture(ev.pointerId);
+      handle.classList.add("drag");
+      const x0 = ev.clientX, w0 = M.panels[side];
+      const move = (e) => {
+        const dx = side === "l" ? e.clientX - x0 : x0 - e.clientX;
+        const [lo, hi] = PANEL_LIMITS[side];
+        applyPanels({ ...M.panels, [side]: Math.round(Math.min(hi, Math.max(lo, w0 + dx))) });
+      };
+      const up = () => { handle.classList.remove("drag"); handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+    });
+    handle.addEventListener("dblclick", () => applyPanels({ ...M.panels, [side === "l" ? "foldL" : "foldR"]: true }));
+  };
+  drag(document.getElementById("m3dHL"), "l");
+  drag(document.getElementById("m3dHR"), "r");
+  document.getElementById("m3dFoldL").onclick = () => applyPanels({ ...M.panels, foldL: !M.panels.foldL });
+  document.getElementById("m3dFoldR").onclick = () => applyPanels({ ...M.panels, foldR: !M.panels.foldR });
+  document.getElementById("m3dImmersive").onclick = immersive;
+}
+
+function immersive() {
+  const on = !(M.panels.foldL && M.panels.foldR);
+  applyPanels({ ...M.panels, foldL: on, foldR: on });
+}
+
 function bindUI() {
+  bindPanels();
   const cv = M.renderer.domElement, tip = document.getElementById("m3dTip");
   cv.addEventListener("pointerdown", (ev) => { M.down = [ev.clientX, ev.clientY]; });
   cv.addEventListener("pointermove", (ev) => {
@@ -865,6 +994,7 @@ function bindUI() {
     if (tools[k]) setTool3(tools[k]);
     if (k === "f") view("iso");
     if (k === "t") view("top");
+    if (k === "i") immersive();
     if (e.key === "Escape") { M.sel = null; highlight(); renderSide(); setTool3("select"); }
     if ((e.key === "Delete") && M.sel && ["column", "beam", "slab"].includes(M.sel.kind)) document.getElementById("m3Del") && document.getElementById("m3Del").click();
   });
@@ -874,21 +1004,23 @@ function bindUI() {
 function describe(it) {
   const o = it.data;
   const lv = it.level >= 0 && M.data.levels[it.level] ? ` · ${M.data.levels[it.level].name}` : "";
+  const m = (mm) => `${(mm / 1000).toFixed(2)} m`;
+  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   switch (it.kind) {
-    case "column": return `${o.id} (${o.ref}) ${o.b} × ${o.h}${lv}`;
-    case "beam": return `${o.id} ${o.from} to ${o.to}, ${o.w} × ${o.h}${lv}`;
-    case "slab": return `${o.id}, ${o.t} mm slab${lv}`;
-    case "wall": return `${o.t} mm blockwall`;
-    case "stair": return `Stair ${o.name} at ${o.where}`;
+    case "column": return `${o.id} (${o.ref}) ${o.b} × ${o.h}, ${m(o.z1 - o.z0)} high${lv}`;
+    case "beam": return `${o.id} ${o.from} to ${o.to}, ${o.w} × ${o.h}, span ${m(o.span)}${lv}`;
+    case "slab": return `${o.id}, ${o.t} mm slab, ${m(o.lx)} × ${m(o.ly)}${lv}`;
+    case "wall": return `${o.t} mm blockwall, ${m(len(o.a, o.b))} long, ${m(o.z1 - o.z0)} high`;
+    case "stair": return `Stair ${o.name} at ${o.where}, ${o.risers} risers, rises ${m(o.z1 - o.z0)}`;
     case "pad": return `${o.type} pad under ${o.ref}, ${o.B} × ${o.Ly} × ${o.h}`;
-    case "combined": return `Combined footing ${o.name}`;
-    case "strip": return `Strip ${o.type}, ${o.B} × ${o.h}`;
-    case "gbeam": return `${o.kind === "strap" ? "Strap" : "Tie"} beam ${o.name}, ${o.w} × ${o.h}`;
-    case "raft": return `Raft, ${o.h} mm`;
-    case "cap": return `Pile cap ${o.name}, ${o.n} piles`;
-    case "pile": return `Pile, ${o.d} mm`;
+    case "combined": return `Combined footing ${o.name}, ${m(o.x1 - o.x0)} × ${m(o.y1 - o.y0)} × ${o.h}`;
+    case "strip": return `Strip ${o.type}, ${o.B} × ${o.h}, ${m(Math.max(o.x1 - o.x0, o.y1 - o.y0))} long`;
+    case "gbeam": return `${o.kind === "strap" ? "Strap" : "Tie"} beam ${o.name}, ${o.w} × ${o.h}, ${m(len(o.a, o.b))} long`;
+    case "raft": return `Raft, ${m(o.x1 - o.x0)} × ${m(o.y1 - o.y0)} × ${o.h}`;
+    case "cap": return `Pile cap ${o.name}, ${o.n} piles, ${m(o.x1 - o.x0)} × ${m(o.y1 - o.y0)} × ${o.h}`;
+    case "pile": return `Pile, ${o.d} mm, drawn ${m(o.z1 - o.z0)}`;
     case "groundslab": return "Ground floor slab, 150 mm";
-    case "bar": return `${o.label} (mark ${o.mark}, ${o.drawing})`;
+    case "bar": return `${o.label} (mark ${o.mark}, ${o.drawing}), each ${m(o.length)}`;
     default: return it.kind;
   }
 }

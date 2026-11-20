@@ -761,7 +761,24 @@ kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6
 .brand img { display: block; }
 
 /* --- the 3D model (model3d.js) ------------------------------------------------------------------------------------ */
-.m3d { display: grid; grid-template-columns: 250px 1fr 360px; height: 100%; }
+.m3d { display: grid; grid-template-columns: var(--m3d-l, 250px) 1fr var(--m3d-r, 360px); height: 100%; }
+.m3d.fold-l { --m3d-l: 0px; }
+.m3d.fold-r { --m3d-r: 0px; }
+.m3d.fold-l > .rail, .m3d.fold-r > .side { display: none; }
+.m3d-handle { position: absolute; top: 0; bottom: 0; width: 7px; z-index: 4; cursor: col-resize; }
+.m3d-handle.left { left: 0; }
+.m3d-handle.right { right: 0; }
+.m3d-handle:hover, .m3d-handle.drag { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.m3d.fold-l .m3d-handle.left, .m3d.fold-r .m3d-handle.right { display: none; }
+.m3d-fold { position: absolute; top: 50%; z-index: 5; width: 18px; height: 54px; margin-top: -27px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); cursor: pointer; display: grid; place-items: center; box-shadow: var(--shadow); padding: 0; }
+.m3d-fold.left { left: 0; border-left: 0; border-radius: 0 8px 8px 0; }
+.m3d-fold.right { right: 0; border-right: 0; border-radius: 8px 0 0 8px; }
+.m3d-fold::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); margin-left: 3px; }
+.m3d-fold.right::before { transform: rotate(-135deg); margin-left: -3px; }
+.m3d.fold-l .m3d-fold.left::before { transform: rotate(-135deg); margin-left: -3px; }
+.m3d.fold-r .m3d-fold.right::before { transform: rotate(45deg); margin-left: 3px; }
+.m3d-fold:hover { color: var(--accent); }
+#m3dImmersive.active { background: var(--accent-2); color: var(--accent-ink); }
 .m3d-wrap { background: #eef0f4; }
 .m3d-canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
 .m3d-levels { display: grid; gap: 3px; }
@@ -782,7 +799,7 @@ kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6
 .m3d-loading { position: absolute; top: 14px; right: 14px; z-index: 3; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: 12.5px; color: var(--ink-2); box-shadow: var(--shadow); }
 #m3dShot { padding: 0 9px; }
 :root[data-theme="dark"] .m3d-wrap { background: #11151b; }
-@media (max-width: 1180px) { .m3d { grid-template-columns: 210px 1fr 320px; } }
+@media (max-width: 1180px) { .m3d { grid-template-columns: var(--m3d-l, 210px) 1fr var(--m3d-r, 320px); } }
 @media (max-width: 900px) {
   .m3d { grid-template-columns: 1fr; grid-template-rows: auto 1fr 40%; }
   .m3d .rail { display: block; max-height: 30vh; overflow: auto; }
@@ -797,3 +814,7 @@ kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6
 .m3d-clash.on { border-color: var(--err); background: var(--err-bg); }
 .m3d-clash .n { font-weight: 700; color: var(--err); font-variant-numeric: tabular-nums; }
 .m3d-clash small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.m3d > .rail { grid-column: 1; }
+.m3d > .m3d-wrap { grid-column: 2; grid-row: 1; }
+.m3d > .side { grid-column: 3; grid-row: 1; }
+@media (max-width: 900px) { .m3d > .rail, .m3d > .m3d-wrap, .m3d > .side { grid-column: 1; grid-row: auto; } .m3d-handle, .m3d-fold { display: none; } }

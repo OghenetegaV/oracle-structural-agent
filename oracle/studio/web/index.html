@@ -209,10 +209,15 @@
           <button data-view="front" title="Elevation from the front (bottom of the plan)"><svg viewBox="0 0 24 24"><path d="M4 20h16M6 20V8h12v12M6 13h12"/></svg><span>Front</span></button>
           <button data-view="side" title="Elevation from the right"><svg viewBox="0 0 24 24"><path d="M4 20h16M9 20V6h6v14"/></svg><span>Side</span></button>
           <span class="sep"></span>
+          <button id="m3dImmersive" title="Immersive: hide both side panels (I)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
           <button id="m3dShot" title="Save this view as a picture"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.5"/><path d="M8 7l2-3h4l2 3"/></svg></button>
         </div>
         <div class="hint" id="m3dHint"></div>
         <canvas id="m3dCanvas" class="m3d-canvas" tabindex="0" aria-label="3D structural model"></canvas>
+        <div class="m3d-handle left" id="m3dHL" title="Drag to resize the left panel; double-click to hide it"></div>
+        <div class="m3d-handle right" id="m3dHR" title="Drag to resize the right panel; double-click to hide it"></div>
+        <button class="m3d-fold left" id="m3dFoldL" title="Hide the left panel" aria-label="Hide the left panel"></button>
+        <button class="m3d-fold right" id="m3dFoldR" title="Hide the right panel" aria-label="Hide the right panel"></button>
         <div class="tooltip" id="m3dTip"></div>
         <div class="m3d-loading" id="m3dLoading" hidden>Building the model…</div>
       </div>

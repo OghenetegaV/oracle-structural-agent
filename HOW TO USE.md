@@ -101,6 +101,10 @@ The foundations appear once the Design step has run, because they come from STAA
 - wheel to zoom towards the pointer;
 - double-click a member to zoom to it.
 
+Hover over anything to see what it is and how long it is: a beam's span, a column's height, a wall's length, a slab's spans, a bar's cutting length.
+
+**Making room.** Drag the edge of the view to make either side panel wider or narrower. Double-click the edge, or press the arrow on it, to hide that panel; the arrow brings it back. **Immersive** (the corners button, or the **I** key) hides both panels and gives the model the whole window. Your layout is remembered.
+
 **3D**, **Plan**, **Front** and **Side** on the toolbar give the standard views. The camera button saves the view as a picture.
 
 On the left:
