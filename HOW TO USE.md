@@ -236,7 +236,8 @@ How each drawing is made is written down in plain English in `oracle/studio/skil
   - the design basis: codes, materials, covers, assumptions;
   - the loads;
   - the analysis: the STAAD.Pro model, its notes and every support reaction;
-  - every slab panel, beam, column, footing and staircase, each ending with what is adopted;
+  - every slab panel, beam, column, footing and staircase, each ending with what is adopted. Each has its sketch, drawn to scale from the design: a beam's supports as analysed (pinned, continuous or built in) with its bending moment envelope and shear from STAAD; a column's section with its bars and forces; a slab panel's spans and bars; a pad in plan and section with its load and ground pressure; each stair flight's profile and span. Each framing level also has a key plan showing where every member named in the calculations is;
+  - the working typeset as mathematics: symbols with their subscripts, fractions stacked, units upright;
   - the beam and column schedules;
   - the STAAD.Pro input as an appendix.
 

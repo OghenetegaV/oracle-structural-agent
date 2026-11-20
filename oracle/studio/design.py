@@ -302,6 +302,7 @@ def design_all(project, basis: DesignBasis, model: dict, results: dict) -> dict:
                 "id": b["id"], "key": b["key"], "from": b["from"], "to": b["to"], "span": b["span"], "section": b["section"],
                 "forces": {"m_start": round(m_start, 1), "m_span": round(m_span, 1), "m_end": round(m_end, 1), "v": round(v_max, 1)},
                 "diagram": [[round(x, 3), round(mm, 1)] for x, mm, _ in profile], "envelope": envelope,
+                "shear": [[round(x, 3), round(v, 1)] for x, _, v in profile],
                 "governs": governs if len(profiles) > 1 else None,
                 "top_start": _bars(d.top_start), "bottom": _bars(d.bottom), "top_end": _bars(d.top_end),
                 "links": {"dia": d.links[0], "spacing": d.links[1], "legs": d.links[2]} if d.links else None,

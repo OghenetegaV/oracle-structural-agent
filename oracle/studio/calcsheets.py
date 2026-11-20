@@ -37,6 +37,8 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
+from .calcmath import check, line_to_math
+
 # --- the page (A4 portrait, mm) ---------------------------------------------------------------------------------
 
 PAGE_W, PAGE_H = 210.0, 297.0
@@ -110,7 +112,11 @@ def rows_of(lines: list) -> list:
         if not text:
             continue
         o, tone = output_of(text)
-        out.append(("row", "\n".join(refs_of(text)), strip_refs(text), o, tone, 1 if indent >= 4 else 0))
+        plain = strip_refs(text)
+        tex = line_to_math(plain)
+        if "$" in tex and not check(tex):
+            tex = plain.replace("$", r"\$")                   # a line that cannot be typeset is set as words
+        out.append(("row", "\n".join(refs_of(text)), tex, o, tone, 1 if indent >= 4 else 0))
     return out
 
 
@@ -118,6 +124,7 @@ def rows_of(lines: list) -> list:
 
 def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     """The calculation set as sections of rows: {"sections": [(title, part, [items])], "status": ...}."""
+    from . import calcsketch as sk
     from . import loads as loads_mod
     info = getattr(project, "info", None) or {}
     el = results.get("elements") or {}
@@ -217,6 +224,24 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
              ("table", ("Support", "Joint", "Dead Gk", "Imposed Qk", "Ultimate"),
               [(r["ref"], r["joint"], _fy(r.get("dead")), _fy(r.get("imposed")), _fy(r.get("uls")))
                for r in results.get("reactions", [])], (40, 22, 30, 30, 30))]
+    # a key plan of each framing level: where every member named in the calculations is
+    try:
+        g = project.grid
+        an = project.analysis()
+        xs, ys = [a.pos for a in g.v], [a.pos for a in g.h]
+        for k, lv in enumerate(project.levels):
+            cols, bms = an[k]["columns"], an[k]["beams"]
+            if not (cols or bms):
+                continue
+            px = [c["x"] for c in cols] + [v for b_ in bms for v in (b_["a"][0], b_["b"][0])]
+            py = [c["y"] for c in cols] + [v for b_ in bms for v in (b_["a"][1], b_["b"][1])]
+            aspect = (max(py) - min(py)) / max(max(px) - min(px), 1.0)
+            hk = max(50.0, min(190.0, (X_OUT - X_CALC - 24) * aspect + 24))
+            rows.append(("h2", f"Key plan: {lv.ga.name} framing"))
+            rows.append(("fig", hk, lambda ax, x, y, w, h, cols=cols, bms=bms:
+                         sk.key_plan(ax, x, y, w, h, g, {}, cols, bms)))
+    except Exception:                                       # noqa: BLE001 - the sheets stand without the key plans
+        pass
     sections.append(("3  Analysis", "Analysis", rows))
 
     # 4. slabs
@@ -226,6 +251,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
         for p in lvs.get("panels", []):
             rows.append(("h3", f"Panel {p['id']}: {p['lx'] / 1000:.2f} × {p['ly'] / 1000:.2f} m, h = {p['h']} mm, "
                                f"{p.get('use') or ''} (qk {p.get('qk', 0):g} kN/m²)"))
+            rows.append(("fig", 40.0, lambda ax, x, y, w, h, p=p: sk.slab(ax, x, y, w, h, p)))
             rows += rows_of(p.get("calc"))
             rows.append(_adopt(p.get("ok"), f"h = {p['h']}: B1 {p.get('b1', '')}, B2 {p.get('b2', '')}", p.get("problems")))
     if rows:
@@ -233,6 +259,14 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
 
     # 5. beams
     rows = []
+    ends = {}                                   # how the analysis held each beam's ends (from the GA)
+    try:
+        for lv_, ga in zip(project.levels, project.analysis()):
+            for gb in ga["beams"]:
+                ends[(lv_.ga.plan_id, gb["key"])] = {"cont_a": gb.get("cont_a"), "cont_b": gb.get("cont_b"),
+                                                     "cantilever": gb.get("cantilever")}
+    except Exception:                           # noqa: BLE001 - drawn with pins then
+        pass
     for lv in results.get("levels", []):
         if not lv.get("beams"):
             continue
@@ -241,6 +275,8 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             f = b.get("forces") or {}
             rows.append(("h3", f"Beam {b['id']}: {b['from']} to {b['to']}, span {b['span'] / 1000:.2f} m, "
                                f"{b['section'][0]} × {b['section'][1]} mm"))
+            bg = {**b, **ends.get((lv.get("plan_id"), b["key"]), {})}
+            rows.append(("fig", sk.beam_height(bg), lambda ax, x, y, w, h, b=bg: sk.beam(ax, x, y, w, h, b)))
             rows.append(("row", "STAAD", f"Design forces (envelope of the load arrangements): support moments "
                                          f"{f.get('m_start', 0):g} / {f.get('m_end', 0):g} kNm, span moment "
                                          f"{f.get('m_span', 0):g} kNm, shear {f.get('v', 0):g} kN", "", "", 0))
@@ -261,6 +297,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
         for c in lv["columns"]:
             rows.append(("h3", f"Column {c['id']} at {c['ref']}: {c['section'][0]} × {c['section'][1]} mm, "
                                f"{c.get('length', 0):,} mm long"))
+            rows.append(("fig", 38.0, lambda ax, x, y, w, h, c=c: sk.column(ax, x, y, w, h, c, basis.cover_column)))
             rows += rows_of(c.get("calc"))
             lk = c.get("links") or {}
             rows.append(_adopt(c.get("ok"), f"{c['section'][0]} × {c['section'][1]}: {_bars(c.get('bars'))}"
@@ -269,6 +306,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
         sections.append(("6  Columns", "Columns", rows))
 
     # 7. foundations
+    ground_cols = {c["ref"]: tuple(c["section"]) for c in (results.get("levels") or [{}])[0].get("columns", [])}
     fdn = el.get("foundation") or {}
     rows = []
     if fdn:
@@ -281,6 +319,9 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
                 "strap beam": "Strap beam", "ground beam": "Ground beam"}.get(f.get("kind"), (f.get("kind") or "Footing").capitalize())
         rows.append(("h3", f"{name} {f.get('type') or ''} under {f.get('ref') or f.get('under') or ''}: {f.get('size', '')}"
                            .replace("  ", " ")))
+        if f.get("kind") == "pad":
+            col = ground_cols.get(f.get("ref"), (225, 225))
+            rows.append(("fig", 40.0, lambda ax, x, y, w, h, f=f, col=col: sk.pad(ax, x, y, w, h, f, col)))
         rows += rows_of(f.get("calc"))
         rows.append(_adopt(f.get("ok", True), f"{f.get('size', '')}" + (f", {f['bars']}" if f.get("bars") else ""),
                            f.get("problems")))
@@ -291,6 +332,8 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     rows = []
     for s in el.get("stairs", []):
         rows.append(("h2", f"Staircase {s['type']}: {s.get('kind', '')}, {s.get('count', 1)} No (at {', '.join(s.get('at') or [])})"))
+        for fl in s.get("flights") or []:
+            rows.append(("fig", 34.0, lambda ax, x, y, w, h, s=s, fl=fl: sk.flight(ax, x, y, w, h, s, fl)))
         rows += rows_of(s.get("calc"))
         rows.append(_adopt(s.get("ok"), f"waist {s.get('waist')} mm, main {s.get('main', '')}, distribution {s.get('dist', '')}",
                            s.get("problems")))
@@ -361,9 +404,12 @@ def _adopt(ok, what: str, problems=None):
 
 class _Measure:
     def __init__(self):
+        import matplotlib
         from matplotlib.font_manager import FontProperties
         from matplotlib.textpath import TextToPath
+        matplotlib.rcParams["mathtext.fontset"] = "stix"
         self.t2p = TextToPath()
+        self.mcache = {}
         self.props = {}
         self.FontProperties = FontProperties
         self.cache = {}
@@ -371,11 +417,13 @@ class _Measure:
     def width(self, text: str, size: float = FONT, bold: bool = False, mono: bool = False) -> float:
         """The printed width (mm): each character's advance, measured once per font (kerning is a fraction of a
         millimetre over a line, inside the columns' margins)."""
+        if "$" in text and not mono:
+            return self.math_width(text, size, bold)
         total = 0.0
         for ch in text:
             key = (ch, bold, mono)
             if key not in self.cache:
-                fp = self.FontProperties(family="DejaVu Sans Mono" if mono else "DejaVu Sans",
+                fp = self.FontProperties(family="DejaVu Sans Mono" if mono else "STIXGeneral",
                                          weight="bold" if bold else "normal", size=100)
                 probe = "$" if ch == "$" else ch
                 w, _h, _d = self.t2p.get_text_width_height_descent("x" + probe + "x" if probe != " " else "x x", fp,
@@ -385,10 +433,23 @@ class _Measure:
             total += self.cache[key]
         return total * size * PT * 1.02
 
+    def math_width(self, text: str, size: float = FONT, bold: bool = False) -> float:
+        """The width (mm) of a line holding mathematics, as matplotlib typesets it."""
+        key = (text, size, bold)
+        if key not in self.mcache:
+            fp = self.FontProperties(family="STIXGeneral", weight="bold" if bold else "normal", size=size)
+            try:
+                w, _h, _d = self.t2p.get_text_width_height_descent(text, fp, ismath=True)
+            except Exception:                           # noqa: BLE001 - measured as words
+                w = len(text) * size * 0.5
+            self.mcache[key] = w * PT * 1.02
+        return self.mcache[key]
+
     def wrap(self, text: str, width_mm: float, size: float = FONT, bold: bool = False) -> list:
         out = []
         for para in str(text).split("\n"):
-            words = para.split(" ")
+            # a formula ($...$, with the punctuation round it) is one word: it is never broken
+            words = re.findall(r"(?:[^\s$]*\$[^$]*\$[^\s$]*)+|\S+", para) or [""]
             cur = ""
             for w in words:
                 trial = (cur + " " + w).strip()
@@ -399,6 +460,13 @@ class _Measure:
                     cur = w
             out.append(cur)
         return out or [""]
+
+
+def line_height(ln: str) -> float:
+    """The height of a line of the sheet: taller where a fraction stands, a little where there are indices."""
+    if "\\frac" in ln:
+        return LINE * 1.75
+    return LINE * 1.15 if "$" in ln else LINE
 
 
 def _layout(sections: list, m: _Measure) -> list:
@@ -428,6 +496,8 @@ def _layout(sections: list, m: _Measure) -> list:
                 size = 9.5 if kind == "h2" else FONT
                 lines = m.wrap(it[1], RIGHT - X_CALC - 4, size, bold=True)
                 need = len(lines) * LINE + (5.0 if kind == "h2" else 2.5) + 3 * LINE        # keep with what follows
+                if i + 1 < len(items) and items[i + 1][0] == "fig":
+                    need += items[i + 1][1] + 3.0                                           # and with its sketch
                 if y + need > BOTTOM_BODY:
                     new_page()
                     ops.append(("cont", part, y))
@@ -449,14 +519,22 @@ def _layout(sections: list, m: _Measure) -> list:
                 tl = m.wrap(text, calc_w - indent * 4, FONT, bold)
                 rl = [x for r_ in ref.split("\n") for x in m.wrap(r_, ref_w, FONT - 0.5)] if ref else []
                 ol = m.wrap(out, out_w, FONT, True) if out else []
-                n = max(len(tl), len(rl), len(ol), 1)
-                h = n * LINE + 0.8
+                hs = [line_height(ln) for ln in tl]
+                h = max(sum(hs), len(rl) * LINE, len(ol) * LINE, LINE) + 0.8
                 if y + h > BOTTOM_BODY:
                     new_page()
                     ops.append(("cont", part, y))
                     y += 6.0
-                ops.append(("row", y, rl, tl, ol, tone, indent, bold))
+                ops.append(("row", y, rl, tl, ol, tone, indent, bold, hs))
                 y += h
+            elif kind == "fig":
+                _f, fh, fn = it
+                if y + fh + 2 > BOTTOM_BODY:
+                    new_page()
+                    ops.append(("cont", part, y))
+                    y += 6.0
+                ops.append(("fig", y + 1.0, fh, fn))
+                y += fh + 3.0
             elif kind == "note":
                 tl = m.wrap(it[1], X_OUT - X_CALC - 9, FONT, True)       # inside its box in the calculations column
                 h = len(tl) * LINE + 3.0
@@ -509,6 +587,8 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
     """The calculation set as a PDF: the cover, the contents, then every section's sheets, numbered n of N."""
     import matplotlib
     matplotlib.use("Agg")
+    matplotlib.rcParams["mathtext.fontset"] = "stix"
+    matplotlib.rcParams["font.family"] = "STIXGeneral"
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.patches import Rectangle
@@ -535,9 +615,9 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
 
     def T(ax, x, y, s, size=FONT, bold=False, colour=INK, ha="left", va="top", mono=False, style="normal"):
         ax.text(x, y, s, fontsize=size, fontweight="bold" if bold else "normal", color=colour, ha=ha, va=va,
-                family="DejaVu Sans Mono" if mono else "DejaVu Sans", fontstyle=style)
+                family="DejaVu Sans Mono" if mono else "STIXGeneral", fontstyle=style)
 
-    def header(ax, sheet, part, listing=False):
+    def header(ax, sheet, part, listing=False, list_top=48.0):
         ax.add_patch(Rectangle((LEFT, 10), RIGHT - LEFT, 30, fill=False, lw=0.8, ec=INK))
         for x in (118.0, 160.0):
             ax.plot([x, x], [10, 40], lw=0.5, color=INK)
@@ -564,7 +644,7 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
             T(ax, (X_OUT + RIGHT) / 2, 43.4, "Output", 7.5, True, ha="center")
         ax.add_patch(Rectangle((LEFT, 42), RIGHT - LEFT, BOTTOM_BODY + 2 - 42, fill=False, lw=0.8, ec=INK))
         for x in ((X_REF + RIGHT) / 2,) if listing else (X_CALC, X_OUT):
-            ax.plot([x, x], [48 if listing else 42, BOTTOM_BODY + 2], lw=0.5 if not listing else 0.3, color=INK)
+            ax.plot([x, x], [list_top if listing else 42, BOTTOM_BODY + 2], lw=0.5 if not listing else 0.3, color=INK)
         T(ax, LEFT, 287.5, f"Design to BS 8110-1:1997. Prepared with Oracle Studio from the design run of "
                            f"{_when(cs.get('ran'))}.", 6, colour=GREY)
         T(ax, RIGHT, 287.5, f"Sheet {sheet} of {total}", 6, colour=GREY, ha="right")
@@ -632,7 +712,8 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
         for n, (title, part, ops) in enumerate(pages):
             fig, ax = page()
             sheet = n + 3
-            header(ax, sheet, part, listing=any(op[0] == "mono" for op in ops))
+            monos = [op[3] for op in ops if op[0] == "mono"]
+            header(ax, sheet, part, listing=bool(monos), list_top=(min(monos) - 1.5) if monos else 48.0)
             for op in ops:
                 kind = op[0]
                 if kind == "h1":
@@ -646,11 +727,13 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
                 elif kind == "rule":
                     ax.plot([X_CALC + 2, X_OUT - 2], [op[1], op[1]], lw=0.4, color=INK)
                 elif kind == "row":
-                    _k, y, rl, tl, ol, tone, indent, bold = op
+                    _k, y, rl, tl, ol, tone, indent, bold, hs = op
                     for k, ln in enumerate(rl):
                         T(ax, X_REF + 1.5, y + k * LINE, ln, FONT - 0.5, colour=GREY)
-                    for k, ln in enumerate(tl):
-                        T(ax, X_CALC + 2 + indent * 4, y + k * LINE, ln, FONT, bold)
+                    yy = y
+                    for ln, lh in zip(tl, hs):
+                        T(ax, X_CALC + 2 + indent * 4, yy + (lh - LINE) * 0.35, ln, FONT, bold)
+                        yy += lh
                     colour = {"ok": GREEN, "bad": RED}.get(tone, INK)
                     for k, ln in enumerate(ol):
                         T(ax, X_OUT + 2, y + k * LINE, ln, FONT, True, colour)
@@ -673,6 +756,11 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
                         x += w
                     if head:
                         ax.plot([X_CALC + 1, RIGHT - 1], [y + LINE, y + LINE], lw=0.4, color=INK)
+                elif kind == "fig":
+                    try:
+                        op[3](ax, X_CALC + 2, op[1], X_OUT - X_CALC - 4, op[2])
+                    except Exception as exc:              # noqa: BLE001 - a sketch never stops the sheets
+                        T(ax, X_CALC + 3, op[1] + 2, f"(sketch not drawn: {exc})", 6, colour=GREY)
                 elif kind == "mono":
                     T(ax, X_REF + 1.5, op[3], op[1], 5.3, mono=True)
                     T(ax, (X_REF + RIGHT) / 2 + 1.0, op[3], op[2], 5.3, mono=True)
