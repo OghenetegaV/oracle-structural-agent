@@ -34,6 +34,7 @@ from ezdxf.enums import TextEntityAlignment
 
 from .style import DIMSTYLE as HOUSE_DIMSTYLE, LAYERS as HOUSE_LAYERS, SIZE as HOUSE_SIZE
 from .style import TEXT_STYLES as HOUSE_TEXT
+from .rules import detailing_code
 
 A1 = (841.0, 594.0)
 A3 = (420.0, 297.0)
@@ -390,6 +391,8 @@ class Drawing:
         """The title block's fields on one sheet: the drawing's own (title, scale, sheet, drawing code, file) and the
         engineer's (Details step), each tagged so the engineer's can be rewritten in the finished DXF."""
         for e in lay.query("MTEXT"):
+            if detailing_code() == "ec2" and e.text.startswith("15. MINIMUM LAP LENGTHS") and "\\P16." in e.text:
+                e.text = lap_note() + e.text[e.text.index("\\P16."):]      # item 16 stays as the office wrote it
             key = {"DRAWING LIST": "drawing_title", "1:100": "scale", "1 of 1": "sheet"}.get(e.plain_text().strip())
             if key:
                 e.set_xdata(TB_APP, [(1000, key)])
@@ -420,16 +423,26 @@ class Drawing:
     def _notes_view(self) -> None:
         """The drawing's own notes (the office's general notes are on its sheet template and General Note sheet)."""
         s = self.scale
-        lines = []
-        for n, note in enumerate(self.notes, start=1):
-            for k, line in enumerate(_wrap(note, 70)):
-                lines.append((f"{n}." if k == 0 else "", line))
         h = 2.0
         W = 150 * s
+
+        def lines_of(notes):
+            out = []
+            for n, note in enumerate(notes, start=1):
+                for k, line in enumerate(_wrap(note, 70)):
+                    out.append((f"{n}." if k == 0 else "", line))
+            return out
+
+        # only where they fit on the last sheet: they never take a sheet of their own. Where the drawing's notes do
+        # not fit, the design code note (a Eurocode project's) is placed alone: it says what governs.
+        lines = lines_of(self.notes)
         H = (len(lines) + 3) * h * 1.7 * s
-        # only where they fit on the last sheet: they never take a sheet of their own
         if not self._room(W, H):
-            return
+            code = [n for n in self.notes if n.startswith("DESIGN CODE:")]
+            lines = lines_of(code)
+            H = (len(lines) + 3) * h * 1.7 * s
+            if not code or not self._room(W, H):
+                return
         v = self.place(W, H, self.scale)
         v.text("NOTES:", 0, H - 2 * h * s, 3.0, TextEntityAlignment.BOTTOM_LEFT, "S-DETL-TEXT", style="Romans")
         y = H - 4.4 * h * s
@@ -512,8 +525,52 @@ def _wrap(text: str, width: int) -> list:
     return lines
 
 
+def code_note(basis) -> list:
+    """The design code note a drawing of a Eurocode 2 project carries (none for BS 8110: the office's general notes
+    are written for it). The office's general notes stay exactly as the office wrote them; this note says what
+    governs where they differ."""
+    from ..codes import code_of
+    if code_of(basis) != "ec2":
+        return []
+    fck = getattr(basis, "fck", 25.0)
+    return [f"DESIGN CODE: designed and detailed to Eurocode 2 (EN 1992-1-1 with the UK National Annex), loads to "
+            f"EN 1990 / EN 1991. Concrete C{fck:g}/{_cube(fck):g} (fck = {fck:g} MPa cylinder). All reinforcement B500 "
+            f"(fyk = {getattr(basis, 'fyk', 500.0):g} MPa) to BS 4449, links included (marked Y). Anchorages and laps to "
+            "EN 1992-1-1 section 8 (laps 1.5 lb,rqd, poor bond at the top of members), as dimensioned on this drawing. "
+            "Where the general notes differ, this note governs."]
+
+
+def lap_note() -> str:
+    """Item 15 of the office's notes strip (its lap table) for the detailing run's code, in the office's layout. Under
+    BS 8110 it is the office's own text exactly. Under Eurocode 2 (the engineer's decision, 2026-11-21) the same table
+    from EN 1992-1-1 cl 8.7.3: l0 = 1.5 lb,rqd, horizontal bars taken in poor bond (η1 = 0.7, as the top of a
+    member), vertical bars in good bond, for the project's concrete and steel (detailing.rules.lap)."""
+    from .rules import _CODE, lap
+    if _CODE["code"] != "ec2":
+        return OFFICE_LAP_NOTE
+    fck, fyk = _CODE["fck"], _CODE["fyk"]
+    rows = "".join(f"       {d} mm Ø HORIZONTAL - {lap(d, fck, top_or_corner=True):<4} mm & VERTICAL - "
+                   f"{lap(d, fck):<4} mm\\P" for d in (12, 16, 20, 25))
+    return ("15. MINIMUM LAP LENGTHS OF REINFORCEMENT IN ACCORDANCE TO EN 1992-1-1 CL 8.7.3 (UK NA), l0 = 1.5 lb,rqd.\\P\\P"
+            f"   CHARACTERISTIC STRENGTH fyk={fyk:g} N/mm² (B500)\\P\\P"
+            f"   CONCRETE CLASS C{fck:g}/{_cube(fck):g}  fck={fck:g} N/mm²\\P\\P" + rows + "       ")
+
+
+# the office's item 15 as its template has it (BS 8110 projects keep it exactly)
+OFFICE_LAP_NOTE = ("15. MINIMUM LAP LENGTHS OF REINFORCEMENT IN ACCORDANCE TO BS 8110. TABLE 3.27.\\P\\P   CHARACTERISTIC "
+                   "STRENGTH fy=410 N/mm²\\P\\P   GRADE OF CONCRETE  fcu=25 N/mm2\\P\\P       12 mm Ø HORIZONTAL - 700  mm "
+                   "& VERTICAL - 500  mm\\P       16 mm Ø HORIZONTAL - 900  mm & VERTICAL - 700  mm\\P       20 mm Ø "
+                   "HORIZONTAL - 1200 mm & VERTICAL - 800  mm\\P       25 mm Ø HORIZONTAL - 1400 mm & VERTICAL - 1000 mm\\P"
+                   "       ")
+
+
+def _cube(fck: float) -> float:
+    """The cube strength of a concrete class by its cylinder strength (EN 1992-1-1 Table 3.1)."""
+    return {12: 15, 16: 20, 20: 25, 25: 30, 30: 37, 35: 45, 40: 50, 45: 55, 50: 60}.get(int(round(fck)), round(fck * 1.2))
+
+
 def general_notes(basis, extra: Optional[list] = None) -> list:
     """A drawing's own notes. The office's general notes (materials, covers, laps, bar notation) are on its sheet
     template's notes strip and on the General Note sheet (S-002), so only what is particular to the drawing is
-    added here."""
-    return list(extra or [])
+    added here (and, for a Eurocode 2 project, the design code note)."""
+    return code_note(basis) + list(extra or [])

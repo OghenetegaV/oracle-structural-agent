@@ -53,8 +53,11 @@ INK, GREY, RED, GREEN = "#111111", "#666666", "#c0221a", "#16794a"
 
 # --- reading a calculation line -----------------------------------------------------------------------------------
 
-_REF = re.compile(r"(?:BS\s?\d{4}(?:-\d)?(?::\d{4})?\s+)?(?:cl(?:ause)?\.?\s*\d+(?:\.\d+)+|Table\s*\d+(?:\.\d+)?(?:\s?[A-Z]\d?)?|Fig(?:ure)?\.?\s*\d+(?:\.\d+)?)")
-_PURE_REF = re.compile(r"\s*\((?:\s*(?:BS\s?\d{4}(?:-\d)?\s+)?(?:cl\.?\s*\d+(?:\.\d+)+|Table\s*\d+(?:\.\d+)?(?:\s?[A-Z]\d?)?|Fig\.?\s*\d+(?:\.\d+)?)\s*[,;]?\s*)+\)")
+_CODE_PREFIX = r"(?:(?:BS\s?\d{4}(?:-\d)?(?::\d{4})?|EN\s?\d{4}(?:-\d-\d)?)\s+)?"
+_REF = re.compile(_CODE_PREFIX + r"(?:cl(?:ause)?\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|Table\s*\d+(?:\.\d+)?(?:\s?[A-Z]\d?)?"
+                  r"|Fig(?:ure)?\.?\s*\d+(?:\.\d+)?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)")
+_PURE_REF = re.compile(r"\s*\((?:\s*" + _CODE_PREFIX + r"(?:cl\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|Table\s*\d+(?:\.\d+)?(?:\s?[A-Z]\d?)?"
+                       r"|Fig\.?\s*\d+(?:\.\d+)?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)\s*[,;]?\s*)+\)")
 _NUM = r"(-?\d+(?:\.\d+)?)"
 
 
@@ -63,15 +66,23 @@ def refs_of(text: str) -> list:
     out = []
     for m in _REF.finditer(text):
         r = re.sub(r"^cl(?:ause)?\.?\s*", "", m.group(0).strip())
-        r = r.replace("BS 8110 ", "").replace("BS8110 ", "")
+        r = r.replace("BS 8110 ", "").replace("BS8110 ", "").replace("EN 1992-1-1 ", "")
+        r = re.sub(r"[Ee]xpression\s*\(?(\d+\.\d+[a-z]?)\)?", r"Exp. \1", r)
         if r not in out:
             out.append(r)
     return out
 
 
+_CL = r"(?:EN\s?\d{4}(?:-\d-\d)?\s+)?(?:cl\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)"
+
+
 def strip_refs(text: str) -> str:
-    """The line without its bracketed references (they go to the Ref column); other brackets stay."""
-    return re.sub(r"\s{2,}", " ", _PURE_REF.sub("", text)).strip()
+    """The line without its bracketed references (they go to the Ref column); other brackets stay, less any clause
+    number among their working."""
+    t = _PURE_REF.sub("", text)
+    t = re.sub(r"\(\s*" + _CL + r"\s*[,;]\s*", "(", t)
+    t = re.sub(r"\s*[,;]\s*" + _CL + r"(?=\s*\))", "", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
 
 
 def output_of(text: str) -> tuple:
@@ -90,13 +101,21 @@ def output_of(text: str) -> tuple:
     # a computed value against its limit: the value is a number standing on its own (with its unit), never a
     # coefficient of a symbol ("0.05h ≤ 20 mm" is a rule, not a check)
     m = re.search(r"(?<![\w.])" + _NUM + r"(?![\w.])\s*(?:[^\d≤<>=]{0,14})(≤|<=|<|against)\s*(?:[A-Za-z_,' ]{0,10}=\s*)?"
-                  + _NUM + r"(?![\w])", t)
+                  + _NUM + r"(?![\w])", t) or \
+        re.search(r"(?<![\w.])" + _NUM + r"(?![\w.])\s*(?:[^\d≤<>=]{0,14})(≤|<=|<|against)(\s*)(?=[^;]*?=\s*-?\d)", t)
     if m:
-        a, b = float(m.group(1)), float(m.group(3))
+        a = float(m.group(1))
+        b = float(m.group(3)) if m.group(3).strip() else None
+        rhs = re.split(r"[,;]\s|\s\(|:\s", t[m.end(2):], maxsplit=1)[0]
+        last = re.findall(r"=\s*" + _NUM + r"(?![\w.])", rhs)
+        if last:
+            b = float(last[-1])
+        if b is None:
+            return "", ""
         if re.search(r":\s*short\b", t):
             return "Short", "out"
         return ("OK", "ok") if a <= b + 1e-9 else ("NOT OK", "bad")
-    if re.search(r">\s*15\s*:\s*slender", t):
+    if re.search(r":\s*slender\b", t):
         return "Slender", "out"
     if re.search(r"does not pass|fails?\b", t, re.I):
         return "NOT OK", "bad"
@@ -138,9 +157,12 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     failed += [f"{f.get('ref') or f.get('type')}" for f in el.get("footings", []) if f.get("ok") is False]
     failed += [f"stair {s['type']}" for s in el.get("stairs", []) if not s.get("ok")]
     sections = []
+    from .codes import code_of
+    ec = code_of(basis) == "ec2"
+    lk_ = "Y" if ec else "R"                                # links: B500 under Eurocode 2, mild steel under BS 8110
 
     # 1. design basis
-    rows = [("h2", "Codes of practice"),
+    rows = _ec2_basis_rows(basis) if ec else [("h2", "Codes of practice"),
             ("row", "", "Structural use of concrete: BS 8110-1:1997 (design), BS 8110-2:1985 where cited.", "", "", 0),
             ("row", "", "Loading: BS 6399-1:1996 (dead and imposed), BS 6399-3:1988 (imposed roof).", "", "", 0),
             ("row", "", "Reinforcement: BS 4449:2005 (high yield), BS 8666:2005 (scheduling, bending).", "", "", 0),
@@ -192,14 +214,21 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             ("row", "", f"Roof (covering and its supports) {basis.roof_dead:g} kN/m²", f"{basis.roof_dead:g} kN/m²", "out", 0),
             ("h2", "Imposed loads (Qk)"),
             ("row", "BS 6399-1\nTable 1", "Floors, by use (each slab panel takes the use of the rooms on it):", "", "", 0)]
+    if ec:
+        rows = [(r[0], r[1].replace("BS 6399-1\nTable 1", "EN 1991-1-1\nTable 6.2").replace("BS 6399-1", "EN 1991-1-1"),
+                 *r[2:]) if r[0] == "row" else r for r in rows]
     for key in loads_mod.ORDER:
         label, q, _words, ref = loads_mod.USES[key]
         if key in ("roof", "default"):
             continue
-        rows.append(("row", ref.replace("Table 1 ", "") if ref else "", f"{label}", f"{q:g} kN/m²", "out", 1))
+        rows.append(("row", "" if ec else (ref.replace("Table 1 ", "") if ref else ""), f"{label}", f"{q:g} kN/m²", "out", 1))
     rows += [("row", "", f"Not labelled on the plans: {basis.imposed:g} kN/m² (design basis)", f"{basis.imposed:g} kN/m²", "out", 1),
-             ("row", "BS 6399-3", f"Roof: {basis.roof_imposed:g} kN/m²", f"{basis.roof_imposed:g} kN/m²", "out", 1),
+             ("row", "EN 1991-1-1" if ec else "BS 6399-3", f"Roof: {basis.roof_imposed:g} kN/m²", f"{basis.roof_imposed:g} kN/m²", "out", 1),
              ("row", "", "Staircases: 3.0 kN/m²", "3.0 kN/m²", "out", 1)]
+    if ec:
+        rows.append(("note", "Imposed loads are the values Studio uses for each use (those of BS 6399-1 Table 1), taken "
+                             "as the characteristic qk of the matching EN 1991-1-1 category. Engineer to confirm each "
+                             "against Table 6.2 of the UK National Annex to EN 1991-1-1 for this building."))
     sections.append(("2  Loads", "Loads", rows))
 
     # 3. analysis
@@ -209,7 +238,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             ("row", "", f"{model.get('members', 0)} members, {model.get('joints', 0)} joints, {model.get('plates', 0)} plates, "
                         f"{model.get('supports', 0)} supports (pinned)", "", "", 0),
             ("row", "", "Load cases: 1 dead (self-weight, finishes, partitions, walls, roof), 2 imposed; combinations at "
-                        "1.4Gk + 1.6Qk with every bay loaded"
+                        + ("1.35Gk + 1.5Qk (EN 1990 expression 6.10, UK NA)" if ec else "1.4Gk + 1.6Qk") + " with every bay loaded"
                         + (f", and {len(model.get('patterns') or [])} pattern arrangements: "
                            + "; ".join(model.get("patterns") or []) if model.get("patterns") else ""), "", "", 0)]
     gap = re.compile(r"not in the model|no beam|has no|missing|not carried", re.I)
@@ -283,7 +312,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             rows += rows_of(b.get("calc"))
             lk = b.get("links") or {}
             adopt = (f"{b['section'][0]} × {b['section'][1]}: top {_bars(b.get('top_start'))} / {_bars(b.get('top_end'))}, "
-                     f"bottom {_bars(b.get('bottom'))}" + (f", R{int(lk['dia'])} @ {int(lk['spacing'])}" if lk else ""))
+                     f"bottom {_bars(b.get('bottom'))}" + (f", {lk_}{int(lk['dia'])} @ {int(lk['spacing'])}" if lk else ""))
             rows.append(_adopt(b.get("ok"), adopt, b.get("problems")))
     if rows:
         sections.append(("5  Beams", "Beams", rows))
@@ -297,11 +326,11 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
         for c in lv["columns"]:
             rows.append(("h3", f"Column {c['id']} at {c['ref']}: {c['section'][0]} × {c['section'][1]} mm, "
                                f"{c.get('length', 0):,} mm long"))
-            rows.append(("fig", 38.0, lambda ax, x, y, w, h, c=c: sk.column(ax, x, y, w, h, c, basis.cover_column)))
+            rows.append(("fig", 38.0, lambda ax, x, y, w, h, c=c: sk.column(ax, x, y, w, h, c, basis.cover_column, lk_)))
             rows += rows_of(c.get("calc"))
             lk = c.get("links") or {}
             rows.append(_adopt(c.get("ok"), f"{c['section'][0]} × {c['section'][1]}: {_bars(c.get('bars'))}"
-                               + (f", R{int(lk['dia'])} @ {int(lk['spacing'])}" if lk else ""), c.get("problems")))
+                               + (f", {lk_}{int(lk['dia'])} @ {int(lk['spacing'])}" if lk else ""), c.get("problems")))
     if rows:
         sections.append(("6  Columns", "Columns", rows))
 
@@ -348,7 +377,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             rows.append(("table", ("Beam", "From–to", "Size", "Top (start)", "Bottom", "Top (end)", "Links", ""),
                          [(b["id"], f"{b['from']}–{b['to']}", f"{b['section'][0]}×{b['section'][1]}", _bars(b.get("top_start")),
                            _bars(b.get("bottom")), _bars(b.get("top_end")),
-                           (f"R{int(b['links']['dia'])}@{int(b['links']['spacing'])}" if b.get("links") else ""),
+                           (f"{lk_}{int(b['links']['dia'])}@{int(b['links']['spacing'])}" if b.get("links") else ""),
                            "OK" if b.get("ok") else "FAILS") for b in lv["beams"]],
                          (17, 32, 20, 22, 22, 22, 22, 25)))
     for lv in results.get("levels", []):
@@ -356,7 +385,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             rows.append(("h2", f"Columns under the {lv['name'].lower()}: column schedule"))
             rows.append(("table", ("Column", "Grid", "Size", "N (kN)", "Bars", "Links", ""),
                          [(c["id"], c["ref"], f"{c['section'][0]}×{c['section'][1]}", f"{(c.get('forces') or {}).get('N', 0):g}",
-                           _bars(c.get("bars")), (f"R{int(c['links']['dia'])}@{int(c['links']['spacing'])}" if c.get("links") else ""),
+                           _bars(c.get("bars")), (f"{lk_}{int(c['links']['dia'])}@{int(c['links']['spacing'])}" if c.get("links") else ""),
                            "OK" if c.get("ok") else "FAILS") for c in lv["columns"]],
                          (20, 22, 24, 24, 28, 30, 34)))
     if rows:
@@ -381,7 +410,70 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     elif failed:
         status = f"NOT FOR APPROVAL: {len(failed)} member{'s' if len(failed) != 1 else ''} fail the design"
     return {"sections": sections, "status": status, "failed": failed, "info": info, "ran": results.get("ran"),
-            "counts": counts, "title": info.get("title") or project.sheet.source.stem}
+            "counts": counts, "title": info.get("title") or project.sheet.source.stem, "code": "ec2" if ec else "bs8110"}
+
+
+# what the sheets say the design is to, by code: (footer and PDF subject, cover "Design code", cover "Loading")
+CODE_TEXT = {
+    "bs8110": ("BS 8110-1:1997", "BS 8110-1:1997 Structural use of concrete", "BS 6399-1:1996, BS 6399-3:1988"),
+    "ec2": ("Eurocode 2 (EN 1992-1-1:2004, UK NA)",
+            "EN 1992-1-1:2004 Eurocode 2: Design of concrete structures, with the UK National Annex",
+            "EN 1990:2002 and EN 1991-1-1:2002, with their UK National Annexes"),
+}
+
+
+def _ec2_basis_rows(basis) -> list:
+    """The design basis of a Eurocode 2 project. The clause numbers are written from knowledge of EN 1992-1-1:2004
+    and its UK NA, to be checked against the office's copies."""
+    from .detailing.sheet import _cube
+    fck, fyk, fywk = basis.fck, basis.fyk, basis.fywk
+    return [
+        ("h2", "Codes of practice"),
+        ("row", "", "Design of concrete structures: EN 1992-1-1:2004 (Eurocode 2) with the UK National Annex.", "", "", 0),
+        ("row", "", "Basis of design and combinations: EN 1990:2002 with the UK National Annex.", "", "", 0),
+        ("row", "", "Actions: EN 1991-1-1:2002 (densities, self-weight, imposed loads) with the UK National Annex.", "", "", 0),
+        ("row", "", "Reinforcement: BS 4449:2005 grade B500 (to EN 10080), BS 8666:2005 (scheduling, bending).", "", "", 0),
+        ("row", "", "Foundations: EN 1997-1 (geotechnical design) for the ground; the allowable bearing pressure below "
+                    "is the site investigation's presumed value, checked under characteristic (service) loads.", "", "", 0),
+        ("h2", "Materials"),
+        ("row", "Table 3.1", f"Concrete: class C{fck:g}/{_cube(fck):g}, fck = {fck:g} N/mm² (cylinder); density "
+                             f"{basis.concrete_density:g} kN/m³", f"fck = {fck:g}", "out", 0),
+        ("row", "", f"Main bars: B500 high yield (Y), fyk = {fyk:g} N/mm²", f"fyk = {fyk:g}", "out", 0),
+        ("row", "", f"Links: B500 high yield (Y), fywk = {fywk:g} N/mm²", f"fywk = {fywk:g}", "out", 0),
+        ("row", "2.4.2.4\n3.1.6", f"Partial factors (UK NA): γc = 1.5, γs = 1.15; αcc = 0.85 (flexure and axial load). "
+                                   f"fcd = αcc fck/γc = {0.85 * fck / 1.5:.2f} N/mm², fyd = fyk/γs = {fyk / 1.15:.0f} N/mm²",
+         "", "", 0),
+        ("row", "3.1.7", "Rectangular stress block: λ = 0.8, η = 1.0 (fck ≤ 50); K' = 0.167 (redistribution not "
+                         "taken)", "", "", 0),
+        ("h2", "Nominal cover to all reinforcement (including links)"),
+        ("row", "4.4.1", f"Slabs {basis.cover_slab:g} mm; beams {basis.cover_beam:g} mm; columns {basis.cover_column:g} mm; "
+                         f"foundations {basis.cover_foundation:g} mm (cast against blinding)", "", "", 0),
+        ("note", "Engineer to confirm the covers: cnom = cmin + Δcdev, with cmin from the exposure class (EN 1992-1-1 "
+                 "Table 4.1 and BS 8500-1) and the fire resistance required (EN 1992-1-2) for this building."),
+        ("h2", "Analysis and design assumptions"),
+        ("row", "EN 1990\nExp. 6.10", "Ultimate limit state: 1.35Gk + 1.5Qk (UK NA). Serviceability by span/effective "
+                                     "depth ratios (EN 1992-1-1 cl 7.4.2).", "", "", 0),
+        ("row", "5.1.3", "Load arrangements (UK NA): all spans loaded with 1.35Gk + 1.5Qk, and alternate spans loaded "
+                         "with 1.35Gk + 1.5Qk, the others with 1.35Gk; members designed for the envelope.", "", "", 0),
+        ("row", "", "The frame is analysed in three dimensions in STAAD.Pro (beams and columns as line members, the "
+                    "slabs as plates meshed to the beams); columns pinned at foundation level; beams pinned at their "
+                    "discontinuous ends.", "", "", 0),
+        ("row", "5.8", "Columns: braced; slenderness to cl 5.8.3.1, second order effects by nominal curvature (cl 5.8.8), "
+                       "geometric imperfections to cl 5.2.", "", "", 0),
+        ("row", "", "Slabs: moments from the two-way and one-way coefficients UK Eurocode practice uses (those of BS 8110 "
+                    "Tables 3.14 and 3.12), checked against the STAAD.Pro plate moments; resistance to EN 1992-1-1.",
+         "", "", 0),
+        ("note", "Lateral loads (wind, EN 1991-1-4) are not included in the analysis: the structure is taken as braced "
+                 "against sway by its walls. Engineer to confirm, or provide a lateral load analysis."),
+        ("note", "The Eurocode clause numbers in these calculations are those of EN 1992-1-1:2004 and its UK National "
+                 "Annex as Oracle Studio has them; engineer to check them against the current editions."),
+        ("h2", "Heights and ground"),
+        ("row", "", f"Floor to floor {basis.storey_height:g} m"
+                    + (f" (storeys: {', '.join(f'{h:g}' for h in basis.storey_heights)} m)" if basis.storey_heights else "")
+                    + f"; top of footings {basis.foundation_depth:g} m below the ground floor; ground floor "
+                      f"{basis.ground_above_ngl:g} m above natural ground.", "", "", 0),
+        ("row", "", f"Allowable bearing pressure of the ground {basis.bearing:g} kN/m² (from the site investigation)",
+         f"{basis.bearing:g} kN/m²", "out", 0)]
 
 
 def _fy(r) -> str:
@@ -536,7 +628,7 @@ def _layout(sections: list, m: _Measure) -> list:
                 ops.append(("fig", y + 1.0, fh, fn))
                 y += fh + 3.0
             elif kind == "note":
-                tl = m.wrap(it[1], X_OUT - X_CALC - 9, FONT, True)       # inside its box in the calculations column
+                tl = m.wrap(it[1], X_OUT - X_CALC - 15, FONT, True)      # inside its box (bold prints a little wider than measured)
                 h = len(tl) * LINE + 3.0
                 if y + h > BOTTOM_BODY:
                     new_page()
@@ -645,7 +737,7 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
         ax.add_patch(Rectangle((LEFT, 42), RIGHT - LEFT, BOTTOM_BODY + 2 - 42, fill=False, lw=0.8, ec=INK))
         for x in ((X_REF + RIGHT) / 2,) if listing else (X_CALC, X_OUT):
             ax.plot([x, x], [list_top if listing else 42, BOTTOM_BODY + 2], lw=0.5 if not listing else 0.3, color=INK)
-        T(ax, LEFT, 287.5, f"Design to BS 8110-1:1997. Prepared with Oracle Studio from the design run of "
+        T(ax, LEFT, 287.5, f"Design to {CODE_TEXT[cs.get('code', 'bs8110')][0]}. Prepared with Oracle Studio from the design run of "
                            f"{_when(cs.get('ran'))}.", 6, colour=GREY)
         T(ax, RIGHT, 287.5, f"Sheet {sheet} of {total}", 6, colour=GREY, ha="right")
         if cs.get("status"):
@@ -656,7 +748,7 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
     with PdfPages(path) as pdf:
         meta = pdf.infodict()
         meta["Title"] = f"{cs['title']}: structural design calculations"
-        meta["Subject"] = "Structural design calculations to BS 8110-1:1997"
+        meta["Subject"] = f"Structural design calculations to {CODE_TEXT[cs.get('code', 'bs8110')][0]}"
         meta["Creator"] = "Oracle Studio"
         # the cover
         fig, ax = page()
@@ -667,8 +759,8 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
             T(ax, PAGE_W / 2, 74, info["location"], 11, ha="center")
         y = 98
         for label, val in (("Client", info.get("client")), ("Job number", info.get("project_code")),
-                           ("Design code", "BS 8110-1:1997 Structural use of concrete"),
-                           ("Loading", "BS 6399-1:1996, BS 6399-3:1988"),
+                           ("Design code", CODE_TEXT[cs.get("code", "bs8110")][1]),
+                           ("Loading", CODE_TEXT[cs.get("code", "bs8110")][2]),
                            ("Analysis", "STAAD.Pro (three-dimensional frame with slab plates)"),
                            ("Structure", _summary(cs)),
                            ("Calculations by", " ".join(x for x in (info.get("drawn_by"), info.get("drawn_date")) if x)),

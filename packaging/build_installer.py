@@ -38,7 +38,7 @@ PY_SKIP_LIB = {"test", "idlelib", "tkinter", "turtledemo", "site-packages", "ens
 # what of the Oracle folder stays behind: the engineer's own data, secrets, and development files
 APP_SKIP_TOP = {".git", ".env", "projects", "input_dwgs", "logs", "output_json", "output_dxf", "output_dwg",
                 "output_staad", "output_lisp", "tests", "sample_details_dwg", "packaging", ".pytest_cache", ".claude",
-                ".vscode", ".idea", "docs",
+                ".vscode", ".idea", "docs", "demo",          # demo: the video pipeline (Node, renders), not Studio
                 # the launchers call the system Python, which the other computer does not have (the installer
                 # brings its own launcher), and the classic wizard's scripts are not part of Studio
                 "Launch Oracle.bat", "Launch Oracle (classic wizard).bat", "oracle_wizard.py", "oracle_pipeline.py",

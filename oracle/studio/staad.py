@@ -48,6 +48,7 @@ from .roof import load_lines, roof_level
 
 @dataclass
 class DesignBasis:
+    design_code: str = "bs8110"             # oracle.studio.codes: "bs8110" | "ec2" | "aci318"
     fcu: float = 25.0
     fy: float = 460.0
     fyv: float = 250.0
@@ -69,6 +70,9 @@ class DesignBasis:
     bearing: float = 150.0                  # kN/m², allowable, for foundations
     pile_dia: float = 450.0                 # mm, bored piles (if the foundation needs them)
     pile_capacity: float = 600.0            # kN, the working load of one pile, from the site investigation
+    fck: float = 25.0                       # MPa, characteristic cylinder strength (Eurocode 2: C25/30; ACI: f'c)
+    fyk: float = 500.0                      # MPa, main bars (Eurocode 2 B500; ACI Grade 420 is 420)
+    fywk: float = 500.0                     # MPa, links
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -78,8 +82,10 @@ class DesignBasis:
         known = {k: v for k, v in (d or {}).items() if k in cls.__dataclass_fields__}
         return cls(**known)
 
-    def materials(self) -> Materials:
-        return Materials(self.fcu, self.fy, self.fyv, self.cover_beam, self.cover_column, self.cover_slab)
+    def materials(self):
+        """The design materials of the project's code (oracle.studio.codes)."""
+        from .codes import materials
+        return materials(self)
 
     def height(self, k: int) -> float:
         return float(self.storey_heights[k]) if k < len(self.storey_heights) and self.storey_heights[k] else self.storey_height
@@ -293,8 +299,10 @@ def build_model(project, basis: DesignBasis) -> dict:
     notes.append(f"{len(releases)} discontinuous beam end(s) pinned (moment released); foundations pinned")
     patterns = _patterns(plates)
     if patterns:
-        notes.append(f"Pattern loading (BS 8110 cl 3.2.1.2.2): all bays 1.4Gk + 1.6Qk, and {len(patterns)} arrangements of "
-                     "alternate bays at 1.4Gk + 1.6Qk with the others at 1.0Gk; members designed for the envelope")
+        from .codes import code_of, info
+        c = info(code_of(basis))
+        notes.append(f"Pattern loading ({c['pattern_ref']}): all bays {c['uls']}, and {len(patterns)} arrangements of "
+                     f"{c['pattern_text']}; members designed for the envelope")
     return {"patterns": patterns, "nodes": coords, "node_keys": node_keys, "members": members, "plates": plates, "releases": releases,
             "supports": supports, "dead": dead, "live": live, "plate_dead": plate_dead, "plate_live": plate_live,
             "elevations": elev, "base": base, "notes": notes}
@@ -482,10 +490,15 @@ def write_std(model: dict, basis: DesignBasis, title: str) -> str:
         L.append(f"LOAD {20 + n} LOADTYPE Live TITLE IMPOSED ON PATTERN {n}")
         L.append("ELEMENT LOAD")
         L += [f"{rng} PR GY {-w:g}" for rng, w in _grouped({pid: w for pid, w in plate_live.items() if pid in on})]
-    L += ["LOAD COMBINATION 100 ULS ALL BAYS 1.4G + 1.6Q (BS 8110 CL 2.4.3)", "1 1.4 2 1.6 3 1.6"]
+    from .codes import code_of, info
+    c = info(code_of(basis))
+    gg, gq, off = c["gamma_g"], c["gamma_q"], c["pattern_off"]
+    L += [f"LOAD COMBINATION 100 ULS ALL BAYS {gg:g}G + {gq:g}Q ({c['uls_ref'].upper()})"[:79], f"1 {gg:g} 2 {gq:g} 3 {gq:g}"]
     for n, _pat in enumerate(patterns, start=1):
-        L += [f"LOAD COMBINATION {100 + n} ULS PATTERN {n} (BS 8110 CL 3.2.1.2.2)",
-              f"1 1.4 {10 + n} -0.4 {20 + n} 1.6 3 1.6"]
+        # the bays a pattern leaves unloaded carry `off` x Gk: their plate dead load is taken back from gg to off
+        back = round(off - gg, 3)
+        L += [f"LOAD COMBINATION {100 + n} ULS PATTERN {n} ({c['pattern_ref'].upper()})"[:79],
+              f"1 {gg:g} {10 + n} {back:g} {20 + n} {gq:g} 3 {gq:g}" if back else f"1 {gg:g} {20 + n} {gq:g} 3 {gq:g}"]
     combos = [100] + [100 + n for n in range(1, len(patterns) + 1)]
     L += ["PERFORM ANALYSIS", "LOAD LIST " + " ".join(str(c) for c in combos), "PRINT MEMBER FORCES ALL"]
     for pts in SECTION_POINTS:

@@ -45,6 +45,9 @@ def _stylus(text: str) -> str:
     return "{\\fStylus BT|b0|i0|c0|p34;" + text + "}"
 
 
+from types import SimpleNamespace
+
+
 def detail_starter(project, entries: list, out_dir, number: str = "S-001") -> dict:
     """The drawing list and general note. `entries`: [(description, drawing code, sheets)] of the other drawings,
     in the order of the set."""
@@ -65,6 +68,12 @@ def detail_starter(project, entries: list, out_dir, number: str = "S-001") -> di
     sh["views"] += 1
     Wm, Hm = dwg._sheet_size()
     _import_notes(dwg, (sh["ox"] + Wm / 2, Hm / 2))
+    from .sheet import code_note
+    note = code_note(SimpleNamespace(**(getattr(project, "basis", None) or {})) if getattr(project, "basis", None) else None)
+    if note:                                        # under the office's notes, never in them
+        t = dwg.msp.add_mtext(note[0], dxfattribs={"layer": "G-ANNO-TEXT", "char_height": 120.0, "style": "Standard",
+                                                   "color": 1, "attachment_point": 7, "width": Wm * 0.8})
+        t.set_location((sh["ox"] + Wm * 0.1, Hm * 0.06))
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{number} Drawing list and general note.dxf"
     dwg.finish(path)

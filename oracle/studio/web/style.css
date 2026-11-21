@@ -528,6 +528,14 @@ kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6
 .choice-why { margin: 14px 0 18px; padding-left: 20px; color: var(--ink-2); }
 .choice-why li { margin-bottom: 4px; }
 .choice-options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.choice-options.codes-3 { grid-template-columns: 1fr 1fr 1fr; }
+.code-card { width: min(940px, 100%); }
+.choice-opt .ready { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.choice-opt .ready b { color: var(--ok); font-weight: 600; }
+.choice-opt .ready i { font-style: normal; color: var(--warn); }
+.choice-opt.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-2); }
+.choice-foot { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+@media (max-width: 760px) { .choice-options.codes-3 { grid-template-columns: 1fr; } }
 .choice-opt { text-align: left; border: 1.5px solid var(--line-2); background: #fff; border-radius: 12px; padding: 14px 16px; cursor: pointer; display: grid; gap: 6px; color: var(--ink-2); font-size: 13px; }
 .choice-opt b { font-size: 15.5px; color: var(--ink); }
 .choice-opt:hover { border-color: var(--accent); box-shadow: var(--shadow); }

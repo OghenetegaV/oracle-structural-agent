@@ -449,7 +449,13 @@ class Project:
         word = re.compile(r"(?<![A-Za-z0-9'`´’″])" + re.escape(old) + r"(?![A-Za-z0-9'`´’″])")
 
         def sub(s):
-            return word.sub(new, s) if isinstance(s, str) else s
+            if not isinstance(s, str):
+                return s
+            s = word.sub(new, s)
+            # a beam segment's key is its two ends in text order (ga.seg_key), and the new name can sort the other
+            # way round ("C/1~Da/1" -> "C'/1~C/1"); a key left unsorted is never found, and its beam drops out
+            ends = s.split("~")
+            return "~".join(sorted(ends)) if len(ends) == 2 and ":" not in s else s
 
         def keys(d):
             return {sub(k): v for k, v in d.items()}

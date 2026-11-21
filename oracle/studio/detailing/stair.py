@@ -620,6 +620,10 @@ def scheme_check(st: Stair) -> Optional[str]:
 
 def design(st: Stair, basis) -> Stair:
     """Every flight (and landing) in the stair's scheme, one waist for the stair: 150 mm, else 175, else 200."""
+    from ..codes import code_of
+    if code_of(basis) == "ec2":                                        # a Eurocode 2 project
+        from ..ec2_stair import design as ec2_design
+        return ec2_design(st, basis)
     if not st.flights:
         layout(st)
     if st.spiral:
@@ -794,7 +798,8 @@ def detail_stairs(project, results: dict, basis, out_dir, stairs: Optional[list]
     stairs = stairs if stairs is not None else find_stairs(project, results, basis)
     dwg = Drawing("Staircase details", project.sheet.source.stem, number, info=getattr(project, "info", None), scale=50,
                   notes=general_notes(basis, [
-                      "Staircases designed to BS 8110-1 section 3.10, each in the scheme noted on its arrangement: "
+                      ("Staircases designed to Eurocode 2 (EN 1992-1-1, UK NA), each in the scheme noted on its arrangement: "
+                       if _ec2_stair(basis) else "Staircases designed to BS 8110-1 section 3.10, each in the scheme noted on its arrangement: ") +
                       "flights spanning along with their landings to the walls or beams under the landings' far "
                       "edges, unless noted otherwise. Imposed load 3.0 kN/m² (BS 6399-1).",
                       "Landings stand on 225 mm blockwalls, hollows filled with lean concrete, unless noted otherwise.",
@@ -862,6 +867,11 @@ def _rebar(project, results, basis, st, geoms, lands, number, n_type) -> list:
         k = names.index(level_name) if level_name in names else 0
         zs.append(elev[k - 1] if 0 < k <= len(elev) else 0.0)
     return stair_sets(st, geoms, lands, zs, number, n_type, basis.cover_slab)
+
+
+def _ec2_stair(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "ec2"
 
 
 def _sheet_title(dwg, text: str) -> None:

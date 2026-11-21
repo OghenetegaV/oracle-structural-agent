@@ -265,9 +265,15 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     # --- project -------------------------------------------------------------------------------------------
 
     def snapshot() -> dict:
+        from .codes import listing
         p = state.require()
         out = p.summary_dict()
         out["ga"] = p.analysis()
+        # the design code: None until chosen for a new project (a project from before the choice is BS 8110)
+        code = (p.basis or {}).get("design_code")
+        has_results = design_mod.results_path(p).exists()
+        out["design_code"] = code or ("bs8110" if out.get("has_ga") or has_results else None)
+        out["codes"] = listing()
         return out
 
     def changed() -> dict:
@@ -553,8 +559,12 @@ def create_app(state: Optional[State] = None) -> FastAPI:
             merged = {**basis_of(p).to_dict(), **{k: v for k, v in body.items() if k in design_mod.DesignBasis.__dataclass_fields__}}
             try:
                 b = design_mod.DesignBasis.from_dict(merged)
+                from .codes import CODES
                 for k, v in b.to_dict().items():
-                    if k != "storey_heights" and (not isinstance(v, (int, float)) or v < 0):
+                    if k == "design_code":
+                        if v not in CODES:
+                            raise ValueError(f"Unknown design code {v!r}.")
+                    elif k != "storey_heights" and (not isinstance(v, (int, float)) or v < 0):
                         raise ValueError(f"{k} must be a positive number.")
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, str(exc))
@@ -658,6 +668,20 @@ def create_app(state: Optional[State] = None) -> FastAPI:
             return {"sets": [], "made": None, "stale": "Make the detail drawings first (Details step): the bars in 3D "
                                                          "are the drawings' own."}
         return data
+
+    @app.post("/api/design/code")
+    def design_code(body: dict = Body(...)):
+        """The design code of the project ({"code": "bs8110" | "ec2" | "aci318"}): asked when the project starts,
+        changeable later (the design then has to run again). The steel takes the code's normal grade."""
+        from .codes import CODES, info
+        p = state.require()
+        code = body.get("code")
+        if code not in CODES:
+            raise HTTPException(400, f"Unknown design code {code!r}.")
+        with state.lock:
+            p.basis = {**design_mod.DesignBasis.from_dict(p.basis).to_dict(), "design_code": code, **info(code)["steel"]}
+            p.save()
+            return changed()
 
     @app.post("/api/design/apply")
     def design_apply():
@@ -799,6 +823,10 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         results = design_mod.load_results(p)
         if not results or not results.get("levels"):
             raise HTTPException(400, "Run the analysis and design first (the Design step).")
+
+        from .codes import code_of, not_ready, ready
+        if not ready(code_of(p.basis or {}), "calcs"):
+            raise HTTPException(400, not_ready(code_of(p.basis or {}), "calcs"))
 
         def work(progress):
             with state.lock:

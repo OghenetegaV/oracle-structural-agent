@@ -67,6 +67,18 @@ SYSTEMS = {
 }
 
 
+def _ec2(basis) -> bool:
+    """A Eurocode 2 project: its footings are designed by oracle.studio.ec2_foundation (same methods, its checks)."""
+    from ..codes import code_of
+    return code_of(basis) == "ec2"
+
+
+def _gamma_g(basis) -> float:
+    """The ultimate factor on permanent load (walls, own weight): the project's code's (oracle.studio.codes)."""
+    from ..codes import code_of, info
+    return info(code_of(basis))["gamma_g"]
+
+
 def _ceil50(v: float) -> int:
     return int(math.ceil(v / PAD_STEP - 1e-9) * PAD_STEP)
 
@@ -152,6 +164,9 @@ def design_pad(pad: Pad, basis, size: Optional[tuple] = None, ecc: tuple = (0.0,
     The depth is the first of 300 … 750 mm at which bending at the column (or strap) face, shear at d from it,
     punching at 1.5d and the column face all pass, with Y10, Y12 or Y16 at 200, 175, 150 or 125 mm, the office's
     widest spacing first. Footings have no links, so vc takes the depth factor down to 0.67 (Table 3.8)."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import design_pad as ec2_pad
+        return ec2_pad(pad, basis, size, ecc, strapped)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
     N = pad.gk + pad.qk
@@ -338,6 +353,9 @@ def design_ground_beam(gb: GroundBeam, basis, reversible: bool = False) -> Groun
     """A ground beam to BS 8110 cl 3.4: the hogging moment M in the top bars and the sagging moment Ms in the bottom
     (both, the larger, when it can bend either way: a tie), 0.13% bh at least in each face; the shear with R10
     links to Table 3.7 (at least the minimum, at no more than 0.75d)."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import design_ground_beam as ec2_gb
+        return ec2_gb(gb, basis, reversible)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     b = gb.width
     vmax = min(0.8 * math.sqrt(fcu), 5.0)
@@ -493,6 +511,9 @@ def design_combined(cf: Combined, basis) -> Combined:
     smaller. Designed as a beam along its length under the columns' loads and the ground's pressure (BS 8110 cl
     3.11.2), as a cantilever across it, for shear at d from the columns' faces (cl 3.11.3.3) and for punching
     (cl 3.7.7)."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import design_combined as ec2_cf
+        return ec2_cf(cf, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
     cols = cf.pads
@@ -619,6 +640,9 @@ def design_strip(s: Strip, basis) -> Strip:
     counted at the depth it then needs). A plain strip keeps its projection beyond the wall no more than its depth
     (the 45° spread of BS 8004), up to 450 mm deep; wider than that it is reinforced, bent across as a cantilever
     from the wall's faces and checked for shear at d (BS 8110 cl 3.11.2–3.11.3), with 0.13% bh each way at least."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import design_strip as ec2_strip
+        return ec2_strip(s, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
     rho = basis.concrete_density
@@ -694,6 +718,9 @@ def design_raft(raft: Raft, pads: list, walls: float, spans: tuple, basis) -> Ra
     Table 3.18 (the column strips take 75% of the moment over the columns and 55% of the span moment), so a mesh
     in the bottom (tension under the columns) and one in the top (tension in the spans); punching at the heaviest
     column (cl 3.7.7); span/d against 26 × 0.9 for a flat slab without drops (cl 3.7.8)."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import design_raft as ec2_raft
+        return ec2_raft(raft, pads, walls, spans, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     A = (raft.x1 - raft.x0) * (raft.y1 - raft.y0) / 1e6
     Ns = sum(p.gk + p.qk for p in pads) + walls
@@ -824,6 +851,9 @@ def design_cap(cap: PileCap, basis) -> PileCap:
     centres in the standard layout, the cap 150 mm beyond the piles. Its depth from the truss method (BS 8110 cl
     3.11.4.2): the tie force T = N·l/(4d) for two piles, N·l/(9d) per side for three, N·l/(8d) each way for four or
     more; shear across the column's faces with vc enhanced by 2d/av (cl 3.11.4.4); the column face (cl 3.11.4.5)."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import design_cap as ec2_cap
+        return ec2_cap(cap, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     phi = basis.pile_dia
     P = basis.pile_capacity
@@ -901,6 +931,9 @@ def _cap_by_bending(cap: PileCap, Nu: float, basis) -> None:
     face each way is that of the piles beyond it; shear across the full width at each row of piles, the section 20%
     of a pile's diameter inside its face, with vc enhanced by 2d/av (cl 3.11.4.3-3.11.4.4); the column face
     (cl 3.11.4.5). Piles at 3φ need no punching check round the column."""
+    if _ec2(basis):                                                    # a Eurocode 2 project
+        from ..ec2_foundation import _cap_by_bending as ec2_bend
+        return ec2_bend(cap, Nu, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     phi = basis.pile_dia
     p_ = cap.pads[0]
@@ -951,11 +984,15 @@ def _cap_by_bending(cap: PileCap, Nu: float, basis) -> None:
     cap.h, cap.d, cap.bars = 3000, 3000 - c_ - 25, (25, 125)
 
 
+def _link_name(basis) -> str:
+    return "Y10 (B500)" if _ec2(basis) else "R10"
+
+
 def pile_spec(basis) -> str:
     phi = basis.pile_dia
     n = max(6, int(math.ceil(0.005 * math.pi * phi ** 2 / 4 / area(16))))
     return (f"{phi:.0f} mm bored cast-in-place piles, {basis.pile_capacity:g} kN working load each (from the site "
-            f"investigation); {n}Y16 longitudinal bars (0.5%) with R10 helical links at 200, projecting 600 mm into "
+            f"investigation); {n}Y16 longitudinal bars (0.5%) with {_link_name(basis)} helical links at 200, projecting 600 mm into "
             "the cap; lengths by the piling contractor to suit the site investigation")
 
 
@@ -1203,8 +1240,8 @@ def _strap_walls(straps: list, lines: list, basis) -> None:
             continue
         L = (hi - lo) / 1000
         gb.wall = round(w, 1)
-        gb.Ms = 1.4 * w * L * L / 8
-        gb.V += 1.4 * w * L / 2
+        gb.Ms = _gamma_g(basis) * w * L * L / 8
+        gb.V += _gamma_g(basis) * w * L / 2
         gb.calc.append(f"The wall on it ({w:.1f} kN/m): sagging 1.4wl²/8 = {gb.Ms:.0f} kNm, shear 1.4wl/2 added")
         design_ground_beam(gb, basis)
 
@@ -1231,7 +1268,7 @@ def _tie_beams(caps: list, basis) -> list:
             drawn.add(key)
             L = math.hypot(o.pads[0].x - cx, o.pads[0].y - cy) / 1000
             M0 = max(c.pads[0].nu, o.pads[0].nu) * PILE_TOLERANCE / 1000
-            sw = 1.4 * rho * GB_WIDTH / 1000 * 0.45
+            sw = _gamma_g(basis) * rho * GB_WIDTH / 1000 * 0.45
             gb = GroundBeam(f"GB{len(beams) + 1}", (cx, cy), (o.pads[0].x, o.pads[0].y), "tie",
                             M=M0 + sw * L * L / 8, V=M0 / L + sw * L / 2)
             gb.calc.append(f"Tie {c.pads[0].ref}–{o.pads[0].ref} ({L:.2f} m): a pile {PILE_TOLERANCE:.0f} mm out of position "

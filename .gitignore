@@ -26,3 +26,8 @@ input_dwgs/uploads/
 # the installer's build (python packaging/build_installer.py)
 packaging/build/
 packaging/dist/
+
+# demo video pipeline (cd demo; see demo/README.md)
+demo/node_modules/
+demo/sandbox/
+demo/out/

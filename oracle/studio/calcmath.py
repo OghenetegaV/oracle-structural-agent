@@ -41,13 +41,29 @@ SYMBOLS = [
     ("Gk", r"G_{k}"), ("Qk", r"Q_{k}"), ("gk", r"g_{k}"), ("qk", r"q_{k}"), ("Nu", r"N_{u}"), ("sv", r"s_{v}"),
     ("vc", r"v_{c}"), ("p_ult", r"p_{ult}"), ("p_serv", r"p_{serv}"), ("pLy", r"p\,L_{y}"), ("pLx", r"p\,L_{x}"),
 ]
+# Eurocode 2's symbols (ec2, ec2_slab, ec2_foundation, ec2_stair): matched longest first with the others
+SYMBOLS += [
+    ("VRd,max", r"V_{Rd,max}"), ("vRd,max", r"v_{Rd,max}"), ("VRd,c", r"V_{Rd,c}"), ("vRd,c", r"v_{Rd,c}"),
+    ("VEd", r"V_{Ed}"), ("vEd", r"v_{Ed}"), ("NEd", r"N_{Ed}"), ("MEdx", r"M_{Ed,x}"), ("MEdy", r"M_{Ed,y}"),
+    ("MRdx", r"M_{Rd,x}"), ("MRdy", r"M_{Rd,y}"), ("MEd", r"M_{Ed}"), ("M0Ed,x", r"M_{0Ed,x}"), ("M0Ed,y", r"M_{0Ed,y}"),
+    ("M0Ed", r"M_{0Ed}"), ("M02", r"M_{02}"), ("M2", r"M_{2}"), ("fck", r"f_{ck}"), ("fcd", r"f_{cd}"),
+    ("fctm", r"f_{ctm}"), ("fctd", r"f_{ctd}"), ("fyk", r"f_{yk}"), ("fywd", r"f_{ywd}"), ("fyd", r"f_{yd}"),
+    ("fbd", r"f_{bd}"), ("αcc", r"\alpha_{cc}"), ("γc", r"\gamma_{c}"), ("γs", r"\gamma_{s}"), ("ρl", r"\rho_{l}"),
+    ("λlim", r"\lambda_{lim}"), ("εyd", r"\varepsilon_{yd}"), ("φef", r"\phi_{ef}"), ("θi", r"\theta_{i}"),
+    ("Kφ", r"K_{\phi}"), ("Kr", r"K_{r}"), ("Asw/s", r"A_{sw}/s"), ("Asw", r"A_{sw}"), ("Ac", r"A_{c}"),
+    ("l0", r"l_{0}"), ("e0", r"e_{0}"), ("e2", r"e_{2}"), ("ei", r"e_{i}"), ("u0", r"u_{0}"), ("lb,rqd", r"l_{b,rqd}"),
+    ("leff", r"l_{eff}"), ("ρw,min", r"\rho_{w,min}"), ("fywk", r"f_{ywk}"), ("σgd", r"\sigma_{gd}"),
+    ("fctd,pl", r"f_{ctd,pl}"), ("αct,pl", r"\alpha_{ct,pl}"), ("fctk,0.05", r"f_{ctk,0.05}"), ("hF", r"h_{F}"),
+]
+SYMBOLS.sort(key=lambda st: -len(st[0]))               # the longest first ("VRd,max" before "VRd,c", "As,req" before "As")
 SYMBOL_WORDS = {w for w, _t in SYMBOLS}
 GREEK = {"β": r"\beta", "φ": r"\phi", "γ": r"\gamma", "θ": r"\theta", "α": r"\alpha", "ρ": r"\rho", "λ": r"\lambda",
-         "δ": r"\delta", "σ": r"\sigma", "τ": r"\tau", "μ": r"\mu", "Δ": r"\Delta"}
+         "δ": r"\delta", "σ": r"\sigma", "τ": r"\tau", "μ": r"\mu", "Δ": r"\Delta", "ε": r"\varepsilon", "ν": r"\nu",
+         "η": r"\eta"}
 SIGNS = {"≤": r" \leq ", "≥": r" \geq ", "×": r" \times ", "·": r" \cdot ", "−": "-", "→": r" \rightarrow ",
          "->": r" \rightarrow ", "<=": r" \leq ", ">=": r" \geq ", "√": r"\sqrt", "±": r"\pm ", "½": r"\frac{1}{2}",
          "¼": r"\frac{1}{4}", "°": r"^{\circ}"}
-UNITS = ["kNm/m", "kN/m²", "kN/m³", "kN/m", "kNm", "kN", "N/mm²", "mm²/m", "mm²", "m²", "mm", "m"]
+UNITS = ["kNm/m", "kN/m²", "kN/m³", "kN/m", "kNm", "kN", "N/mm²", "mm²/mm", "mm²/m", "mm²", "m²", "mm", "m"]
 _UNIT_RE = re.compile(r"(?<=\d)\s?(" + "|".join(re.escape(u) for u in UNITS) + r")(?![\w²³])")
 _REL = re.compile(r"(=|≤|≥|<|>|→|->)")
 
@@ -80,11 +96,15 @@ def to_tex(expr: str) -> str:
     t = expr.strip()
     t = t.replace("u₀", "u_{0}").replace("^¼", "^{1/4}").replace("^½", "^{1/2}")
     t = t.replace("%", r"\%")
+    t = re.sub(r"√\(([^()]+)\)", r"\\sqrt{\1}", t)
+    t = re.sub(r"\^\(([^()]+)\)", r"^{\1}", t)                  # a power over a bracket: "^(1/3)"       # a root over a bracket: "√(3σgd/fctd,pl)"
     t = _UNIT_RE.sub(lambda m: _unit(m.group(1)), t)
     # fractions: X/(Y) and (X)/(Y)
     t = re.sub(r"\(([^()]+)\)/\(([^()]+)\)", r"\\frac{\1}{\2}", t)
-    t = re.sub(r"([A-Za-zβφγ_'\d.]+)/\(([^()]+)\)", r"\\frac{\1}{\2}", t)
+    t = re.sub(r"([A-Za-zβφγεσλρθαν_'\d.]+)/\(([^()]+)\)", r"\\frac{\1}{\2}", t)
     t = _symbols(t)
+    # a root over the term after it ("√fck", "√12", "√n"): the term in braces
+    t = re.sub(r"√((?:\\[a-z]+\s?)?[A-Za-z0-9.]+(?:_\{[^}]*\})?)", r"\\sqrt{\1}", t)
     for k, v in GREEK.items():
         t = t.replace(k, v + " ")
     for k, v in sorted(SIGNS.items(), key=lambda kv: -len(kv[0])):

@@ -40,7 +40,7 @@ from ezdxf.enums import TextEntityAlignment
 from .bbs import write_csv
 from .foundation_design import (Combined, Foundations, GroundBeam, Pad, PileCap, Raft, Strip,  # noqa: F401
                                 design_foundations, design_pad, pile_spec)
-from .rules import Register, anchorage, lapped_lengths, up25
+from .rules import Register, anchorage, lapped_lengths, link_kind, up25
 from .sheet import PAPER, Drawing, general_notes
 from .style import SIZE, UNIT_WEIGHT
 
@@ -69,6 +69,11 @@ def label(n: int, bar, s: int, face: str = "B") -> str:
     return f"{n}Y{bar.dia}-{bar.mark}-{s}{face}" if s else f"{n}Y{bar.dia}-{bar.mark}{face}"
 
 
+def _ec2(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "ec2"
+
+
 def detail_foundations(project, results, basis, out_dir, pads=None, number: str = "S-101", fd=None) -> dict:
     fd = fd if fd is not None else design_foundations(project, results, basis)
     pads = fd.pads
@@ -76,9 +81,11 @@ def detail_foundations(project, results, basis, out_dir, pads=None, number: str 
         "pads": "Pad footings under the columns and plain concrete strip footings under the ground-floor walls"
                 + (", with combined footings where pads would crowd one another" if fd.combined else "")
                 + (", strap footings on the site boundary" if any(b.kind == "strap" for b in fd.beams) else "") + ".",
-        "raft": "A raft under the whole building, designed as an inverted flat slab (BS 8110 cl 3.7)"
+        "raft": "A raft under the whole building, designed as an inverted flat slab ("
+                + ("EN 1992-1-1, punching cl 6.4" if _ec2(basis) else "BS 8110 cl 3.7") + ")"
                 + (", thickened under the columns" if fd.raft is not None and fd.raft.drop else "") + ".",
-        "piles": "Piles with pile caps (BS 8110 cl 3.11.4). " + pile_spec(basis) + ".",
+        "piles": "Piles with pile caps (" + ("EN 1992-1-1" if _ec2(basis) else "BS 8110 cl 3.11.4") + "). "
+                 + pile_spec(basis) + ".",
     }
     dwg = Drawing("Foundation layout and details", project.sheet.source.stem, number, info=getattr(project, "info", None),
                   scale=100, notes=general_notes(basis, [
@@ -655,7 +662,7 @@ def _beam_detail(dwg, t: str, beams: list, reg, basis) -> None:
     an = anchorage(max(dt, db_), basis.fcu)
     bt = reg.add(f"{t} top", dt, "00", {"A": up25(min(run + 2 * an, 11500))}, len(beams), nt, note="T")
     bb = reg.add(f"{t} bottom", db_, "00", {"A": up25(min(run + 2 * an, 11500))}, len(beams), nb)
-    bl = reg.add(f"{t} links", dl, "51", {"A": b - 2 * c, "B": h - 2 * c}, 1, int(total // sl) + len(beams), kind="R")
+    bl = reg.add(f"{t} links", dl, "51", {"A": b - 2 * c, "B": h - 2 * c}, 1, int(total // sl) + len(beams), kind=link_kind())
     W = b + 2400
     H = BLINDING + h + 16 * k
     v = dwg.place(W, H, DETAIL_SCALE)
@@ -671,7 +678,7 @@ def _beam_detail(dwg, t: str, beams: list, reg, basis) -> None:
             v.circle((x, y_), d_ / 2, "BAR", fill=True)
     _t(v, label(nt, bt, 0, "T"), ox + b + 250, y1 - dt, LABEL)
     _t(v, label(nb, bb, 0, "B"), ox + b + 250, y0, LABEL)
-    _t(v, f"R{dl}-{bl.mark}-{sl} LINKS", ox + b + 250, (y0 + y1) / 2, LABEL)
+    _t(v, f"{bl.kind}{dl}-{bl.mark}-{sl} LINKS", ox + b + 250, (y0 + y1) / 2, LABEL)
     _dim(v, (ox, oy + BLINDING), (ox + b, oy + BLINDING), -3 * k)
     _dim(v, (ox, oy + BLINDING), (ox, oy + BLINDING + h), -3 * k, vertical=True)
     kind = "STRAP BEAM" if gb.kind == "strap" else "GROUND BEAM"

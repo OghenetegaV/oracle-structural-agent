@@ -18,12 +18,56 @@ Consumers:
 
 Status:
     Oracle Studio (detailing).
+
+Migration/Notes:
+    The project's design code is set for a detailing run with `code_context(basis)` (oracle.studio.detailing.run):
+    under Eurocode 2 the anchorages and laps are EN 1992-1-1 section 8's (lb,rqd = (φ/4) fyd/fbd, fbd = 2.25 η1
+    fctd, η1 = 0.7 for poor bond at the top of a section, laps l0 = α6 lb,rqd with α6 = 1.5 as every bar is lapped
+    at one section, the minima of cl 8.4.4 and 8.7.3), and links are B500 like the main bars ("Y", not the mild
+    steel "R"). Outside a run, and for BS 8110 projects, the rules are BS 8110's exactly as before. The Eurocode
+    clause numbers are written from knowledge of EN 1992-1-1:2004 and its UK NA, to be checked against the office's
+    copies.
 """
 
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+
+# the design code of the detailing run in progress (code_context); BS 8110 outside a run
+_CODE = {"code": "bs8110", "fck": 25.0, "fyk": 500.0}
+
+
+@contextmanager
+def code_context(basis):
+    """Detail to the project's code for the duration (BS 8110 for a project with none)."""
+    from ..codes import code_of
+    before = dict(_CODE)
+    _CODE.update(code=code_of(basis), fck=float(getattr(basis, "fck", 25.0)), fyk=float(getattr(basis, "fyk", 500.0)))
+    try:
+        yield
+    finally:
+        _CODE.clear()
+        _CODE.update(before)
+
+
+def detailing_code() -> str:
+    return _CODE["code"]
+
+
+def link_kind() -> str:
+    """Links as the code has them: the office's R10 mild steel under BS 8110, B500 (shown Y) under Eurocode 2."""
+    return "Y" if _CODE["code"] == "ec2" else "R"
+
+
+def _ec2_lb_rqd(dia: float, poor: bool) -> float:
+    """EN 1992-1-1 cl 8.4.3: lb,rqd = (φ/4)(σsd/fbd), σsd = fyd; fbd = 2.25 η1 η2 fctd (cl 8.4.2), η1 = 1.0 good bond,
+    0.7 poor; η2 = 1.0 for φ ≤ 32; fctd = αct fctk,0.05/γc, αct = 1.0 (UK NA), fctk,0.05 = 0.7 fctm."""
+    fck, fyk = _CODE["fck"], _CODE["fyk"]
+    fctd = 1.0 * 0.7 * 0.30 * fck ** (2.0 / 3.0) / 1.5
+    fbd = 2.25 * (0.7 if poor else 1.0) * (1.0 if dia <= 32 else (132 - dia) / 100) * fctd
+    return dia / 4.0 * (fyk / 1.15) / fbd
 
 
 # --- anchorage and laps: BS 8110-1 Table 3.27 (deformed type 2 bars, fy 460; plain bars fy 250) ------------------
@@ -41,13 +85,23 @@ def _row(kind: str, fcu: float) -> tuple:
 
 
 def anchorage(dia: float, fcu: float, kind: str = "Y", compression: bool = False) -> int:
-    """Anchorage length (mm), as a multiple of the bar size from Table 3.27, rounded up to 25 mm."""
+    """Anchorage length (mm), as a multiple of the bar size from Table 3.27, rounded up to 25 mm (Eurocode 2 in a
+    Eurocode detailing run: lbd = lb,rqd with α1–α5 taken as 1, at least lb,min of cl 8.4.4)."""
+    if _CODE["code"] == "ec2":
+        lb = _ec2_lb_rqd(dia, False)
+        lb_min = max((0.6 if compression else 0.3) * lb, 10 * dia, 100.0)
+        return up25(max(lb, lb_min))
     t, c, _, _ = _row(kind, fcu)
     return up25((c if compression else t) * dia)
 
 
 def lap(dia: float, fcu: float, kind: str = "Y", compression: bool = False, top_or_corner: bool = False) -> int:
-    """Lap length (mm): Table 3.27, times 1.4 at the top of a section or a corner (cl 3.12.8.13)."""
+    """Lap length (mm): Table 3.27, times 1.4 at the top of a section or a corner (cl 3.12.8.13). In a Eurocode
+    detailing run: l0 = α6 lb,rqd (cl 8.7.3), α6 = 1.5 (every bar lapped at one section), poor bond (η1 = 0.7) at the
+    top of a section or a corner, at least l0,min = max(0.3 α6 lb,rqd, 15φ, 200)."""
+    if _CODE["code"] == "ec2":
+        lb = _ec2_lb_rqd(dia, top_or_corner)
+        return up25(max(1.5 * lb, 0.3 * 1.5 * lb, 15 * dia, 200.0))
     _, _, t, c = _row(kind, fcu)
     n = c if compression else t
     if top_or_corner and not compression:

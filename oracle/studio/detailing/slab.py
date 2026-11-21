@@ -378,7 +378,12 @@ def design_slabs(project, results: Optional[dict] = None, basis=None, analysis: 
             if max(a.qk, b.qk) > UNEVEN_RATIO * min(a.qk, b.qk):
                 for x, y in ((a, b), (b, a)):
                     x.uneven = x.uneven or (f"its neighbour {y.id} carries {y.qk:g} kN/m² against its {x.qk:g}")
-        panels = [design_panel(p, basis) for p in panels]
+        from ..codes import code_of
+        if code_of(basis) == "ec2":
+            from ..ec2_slab import design_panel as design_ec2
+            panels = [design_ec2(p, basis) for p in panels]
+        else:
+            panels = [design_panel(p, basis) for p in panels]
         if panels:
             out.append((k, panels))
     return out
@@ -436,7 +441,10 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
     floor = project.levels[designed[0][0]].ga.name if len(designed) == 1 else ""
     dwg = Drawing(f"{floor} slab reinforcement detail".strip().capitalize(), project.sheet.source.stem, number, info=getattr(project, "info", None),
                   scale=100, notes=general_notes(basis, [
-                      "Slabs designed to BS 8110-1 Table 3.14 (two-way restrained panels) and Table 3.12 (one-way), with each "
+                      ("Slabs designed to Eurocode 2 (EN 1992-1-1, UK NA) with the moment coefficients UK practice uses "
+                       "(two-way and one-way, as BS 8110 Tables 3.14 and 3.12), with each "
+                       if _ec2_basis(basis) else
+                       "Slabs designed to BS 8110-1 Table 3.14 (two-way restrained panels) and Table 3.12 (one-way), with each ") +
                       "panel's imposed load from its use (BS 6399-1 Table 1). Where neighbouring loads differ by more than 2:1, "
                       "or Qk > 1.25Gk, the panel is designed from the STAAD plate analysis under pattern loading.",
                       "Red: bottom bars (B1 outer, B2 inner). Green: top bars (T1 outer, T2 inner).",
@@ -541,6 +549,11 @@ def _formulae(dwg, basis) -> None:
     for line in FORMULAE:
         v.text(line, 0, y, h, TextEntityAlignment.BOTTOM_LEFT, "CALLOUT TEXT", style="Romans")
         y -= h * 1.8 * s
+
+
+def _ec2_basis(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "ec2"
 
 
 def _typical_h(designed) -> int:

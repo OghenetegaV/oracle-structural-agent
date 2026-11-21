@@ -216,8 +216,37 @@ async function afterOpen() {
   setSnap(await api("GET", "/api/project"));
   await refreshStatus();
   setStep(S.snap.has_ga ? "ga" : "plans");
+  if (!S.snap.design_code) await askDesignCode();          // a new project: the code first
   if (S.snap.ga_detected) askExistingGA();
 }
+
+/* The design code: asked when a project starts, and from the Design step to change it. Resolves once chosen. */
+function askDesignCode(changing) {
+  return new Promise((resolve) => {
+    const box = $("#codeChoice");
+    const WHAT = { frame: "beams and columns", slabs: "slabs", foundations: "foundations", stairs: "stairs", details: "drawings", calcs: "calculations" };
+    const cur = S.snap.design_code;
+    $("#codeOptions").innerHTML = (S.snap.codes || []).map((c) => {
+      const parts = Object.keys(WHAT);
+      const done = parts.filter((p) => c.ready[p]), todo = parts.filter((p) => !c.ready[p]);
+      const ready = !todo.length ? "<b>Everything ready</b>"
+        : done.length ? `<b>Ready: ${done.map((p) => WHAT[p]).join(", ")}</b><br><i>Coming next: ${todo.map((p) => WHAT[p]).join(", ")}</i>`
+        : `<i>Coming after Eurocode 2 is complete</i>`;
+      return `<button class="choice-opt ${c.key === cur ? "current" : c.key === "bs8110" && !cur ? "primary" : ""}" data-code="${c.key}" ${c.ready.frame ? "" : "disabled"}>
+        <b>${esc(c.name)}</b><span>${esc(c.about)} Ultimate loads ${esc(c.uls)}.</span><span class="ready">${ready}</span></button>`;
+    }).join("");
+    $("#codeFoot").textContent = changing ? "Changing the code means the design, the drawings and the calculations are made again to the new code." : "";
+    box.hidden = false;
+    $$("#codeOptions [data-code]").forEach((b) => b.onclick = async () => {
+      try { setSnap(await api("POST", "/api/design/code", { code: b.dataset.code })); }
+      catch (e) { toast(e.message, true); return; }
+      box.hidden = true;
+      toast(`Design code: ${b.querySelector("b").textContent}.`);
+      resolve(S.snap.design_code);
+    });
+  });
+}
+window.askDesignCode = askDesignCode;
 
 /* The drawing looks like a GA already: use it, or create a new one from it as architecture? */
 function askExistingGA() {
@@ -1314,7 +1343,7 @@ function renderDetails() {
         <select id="szAx" title="Which way the long side lies"><option value="x" ${sec[0] >= sec[1] ? "selected" : ""}>along x</option><option value="y" ${sec[0] < sec[1] ? "selected" : ""}>along y</option></select>`}
       <button class="btn small" id="szSave">Set</button>
       ${sized !== "initial" ? `<button class="btn link small" id="szReset">Back to the initial size</button>` : ""}</div>
-    <div class="small muted" style="margin-top:4px">${sized === "engineer" ? "Size set by you." : sized === "design" ? "Enlarged by the BS 8110 design."
+    <div class="small muted" style="margin-top:4px">${sized === "engineer" ? "Size set by you." : sized === "design" ? "Enlarged by the design."
       : "Standard initial size. The Design step confirms it or enlarges it."}</div>`;
   let body = "";
   if (S.sel.kind === "col") {
@@ -1651,6 +1680,7 @@ window.addEventListener("hashchange", () => {
       const want = location.hash.slice(1);
       const ok = { home: true, plans: true, ga: S.snap.levels.length > 0, model: S.snap.has_ga, design: S.snap.has_ga, details: S.snap.has_ga, export: S.snap.has_ga };
       setStep(ok[want] ? want : S.snap.has_ga ? "ga" : "plans");
+      if (!S.snap.design_code) await askDesignCode();
       if (S.snap.ga_detected) askExistingGA();
     }
     else setStep("home");

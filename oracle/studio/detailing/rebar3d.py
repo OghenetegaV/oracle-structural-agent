@@ -209,7 +209,7 @@ def beam_sets(project, k: int, z_top: float, plan: dict, orient: str, part, draw
         pts = [world(x0 + aa, u, zc + zz) for u, zz, aa in loop]
         xs = spread(zone["first"], zone["last"], zone["n"])
         at = [tuple(_along(orient, x - x0)) for x in xs]
-        label = f"{zone['n']}R{dia}-{reg.mark}-{zone['s']}"
+        label = f"{zone['n']}{reg.kind}{dia}-{reg.mark}-{zone['s']}"
         out.append(bar_set("beam", k, owners, reg.member, drawing, reg, label, "L", pts, at, kind=reg.kind))
     return out
 
@@ -307,8 +307,8 @@ def column_sets(plan: dict, centres: dict, basis, drawing: str, dpc: float, kick
                 loop = link_loop(w_l, h_l, ld)
                 pts = [(cx + u, cy + v, zs[0] + aa) for u, v, aa in loop]
                 out.append(bar_set("column", k, owner, f"{ref} {bar.member}", drawing, bar,
-                                   f"{len(zs)}R{ld}-C{plan['n']}-{bar.mark}-{sg['sp']}", "L", pts,
-                                   [(0.0, 0.0, z - zs[0]) for z in zs], kind="R"))
+                                   f"{len(zs)}{bar.kind}{ld}-C{plan['n']}-{bar.mark}-{sg['sp']}", "L", pts,
+                                   [(0.0, 0.0, z - zs[0]) for z in zs], kind=bar.kind))
                 tie = sg.get("tie")
                 if tie:
                     out += _ties(sg, pos, cx, cy, zs, c, ld, tie["bar"], ref, owner, drawing, plan)
@@ -371,7 +371,7 @@ def _ties(sg, pos, cx, cy, zs, c, ld, bar, ref, owner, drawing, plan) -> list:
                 pts = [(cx - sx / 2 + c + ld / 2, cy + mids[0], zs[0]), (cx + sx / 2 - c - ld / 2, cy + mids[0], zs[0])]
             offs = [((m - mids[0], 0.0, z - zs[0]) if long_x else (0.0, m - mids[0], z - zs[0])) for m, z in at]
             out.append(bar_set("column", max(sg["k"], -1), owner, f"{ref} ties", drawing, bar,
-                               f"{len(offs)}R{ld}-C{plan['n']}-{bar.mark} (ties)", "L", pts, offs, kind="R"))
+                               f"{len(offs)}{bar.kind}{ld}-C{plan['n']}-{bar.mark} (ties)", "L", pts, offs, kind=bar.kind))
     if sg["ty"]:
         mids = ys[1:-1] if long_x else xs[1:-1]
         if mids:
@@ -381,7 +381,7 @@ def _ties(sg, pos, cx, cy, zs, c, ld, bar, ref, owner, drawing, plan) -> list:
                 pts = [(cx + mids[0], cy - sy / 2 + c + ld / 2, zs[0]), (cx + mids[0], cy + sy / 2 - c - ld / 2, zs[0])]
             offs = [((0.0, m - mids[0], z - zs[0]) if long_x else (m - mids[0], 0.0, z - zs[0])) for m in mids for z in zs]
             out.append(bar_set("column", max(sg["k"], -1), owner, f"{ref} ties", drawing, bar,
-                               f"{len(offs)}R{ld}-C{plan['n']}-{bar.mark} (ties)", "L", pts, offs, kind="R"))
+                               f"{len(offs)}{bar.kind}{ld}-C{plan['n']}-{bar.mark} (ties)", "L", pts, offs, kind=bar.kind))
     return out
 
 
@@ -653,7 +653,7 @@ def foundation_sets(fd, reg, basis, drawing: str) -> list:
             pts = [(p0[0] + v[0] * w + u[0] * aa, p0[1] + v[1] * w + u[1] * aa, zc + z) for w, z, aa in loop]
             at = [(u[0] * (s - ss[0]), u[1] * (s - ss[0]), 0.0) for s in ss]
             out.append(bar_set("foundation", -1, owner, f"{gb.type} {gb.name} links", drawing, bl,
-                               f"{len(ss)}R{dl}-{bl.mark}-{sl}", "L", pts, at, kind="R"))
+                               f"{len(ss)}{bl.kind}{dl}-{bl.mark}-{sl}", "L", pts, at, kind=bl.kind))
     if fd.raft is not None:
         r = fd.raft
         Lx, Ly = r.x1 - r.x0, r.y1 - r.y0

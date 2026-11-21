@@ -4,8 +4,13 @@
 
 const D = { state: null, level: 0, tab: "beams", sel: null, saveTimer: null, running: false };
 
+const MATERIALS = {
+  bs8110: [["fcu", "Concrete fcu", "N/mm²"], ["fy", "Main bars fy", "N/mm²"], ["fyv", "Links fyv", "N/mm²"]],
+  ec2: [["fck", "Concrete fck (cylinder)", "MPa"], ["fyk", "Main bars fyk", "MPa"], ["fywk", "Links fywk", "MPa"]],
+  aci318: [["fck", "Concrete f'c", "MPa"], ["fyk", "Main bars fy", "MPa"], ["fywk", "Links fyt", "MPa"]],
+};
 const BASIS_FIELDS = [
-  ["Materials", [["fcu", "Concrete fcu", "N/mm²"], ["fy", "Main bars fy", "N/mm²"], ["fyv", "Links fyv", "N/mm²"]]],
+  ["Materials", MATERIALS.bs8110],
   ["Cover to links", [["cover_slab", "Slabs", "mm"], ["cover_beam", "Beams", "mm"], ["cover_column", "Columns", "mm"], ["cover_foundation", "Foundations", "mm"]]],
   ["Heights", [["storey_height", "Floor to floor", "m"], ["foundation_depth", "Foundation below ground floor", "m"], ["ground_above_ngl", "Ground floor (DPC) above natural ground", "m"]]],
   ["Loads", [["finishes", "Floor finishes", "kN/m²"], ["partitions", "Light partitions", "kN/m²"], ["imposed", "Imposed (floors)", "kN/m²"],
@@ -39,7 +44,7 @@ const RUN_STEPS = [
   ["Building", "Write the STAAD.Pro model from the GA"],
   ["STAAD.Pro is analysing", "STAAD.Pro analyses the frame"],
   ["Reading", "Read STAAD's forces and reactions"],
-  ["Designing", "Design every beam and column to BS 8110"],
+  ["Designing", "Design every beam and column to the project's code"],
   ["Updating the GA", "Put the sizes the design needs into the GA"],
 ];
 
@@ -60,11 +65,19 @@ function runChecklist(j, resize) {
     <span class="muted small"> · the whole run usually takes under a minute</span><ol class="checklist">${h}</ol></div>`;
 }
 
+function codeShort() {
+  const code = (S.snap && S.snap.design_code) || "bs8110";
+  return (((S.snap && S.snap.codes) || []).find((c) => c.key === code) || { short: "BS 8110" }).short;
+}
+
 function drawBasis() {
   const b = D.state.basis;
   const levels = (S.snap && S.snap.levels) || [];
-  let h = `<h2>Design basis</h2><p class="muted small">BS 8110-1:1997. Changes are saved as you type and used on the next run.</p>`;
-  for (const [group, fields] of BASIS_FIELDS) {
+  const code = (S.snap && S.snap.design_code) || "bs8110";
+  const info = ((S.snap && S.snap.codes) || []).find((c) => c.key === code) || { name: "BS 8110-1:1997" };
+  let h = `<h2>Design basis</h2><p class="muted small"><b>${esc(info.name)}</b> <button class="btn link small" id="codeChange">Change</button><br>Changes are saved as you type and used on the next run.</p>`;
+  for (const [group, base] of BASIS_FIELDS) {
+    const fields = group === "Materials" ? (MATERIALS[code] || base) : base;
     h += `<div class="basis-group"><h3>${group}</h3>`;
     for (const [k, label, unit] of fields) {
       h += `<label class="basis-row"><span>${label}</span><input type="number" step="any" min="0" data-k="${k}" value="${b[k]}"><em>${unit}</em></label>`;
@@ -79,6 +92,11 @@ function drawBasis() {
     h += `</div>`;
   }
   $("#basisForm").innerHTML = h;
+  $("#codeChange").onclick = async () => {
+    await window.askDesignCode(true);
+    D.state = await api("GET", "/api/design");
+    drawBasis();
+  };
   $$("#basisForm input").forEach((inp) => inp.oninput = () => {
     clearTimeout(D.saveTimer);
     D.saveTimer = setTimeout(saveBasis, 600);
@@ -106,7 +124,7 @@ function drawDesignMain(progress) {
   const engine = staad.engine ? `<span class="count ok">STAAD.Pro found</span>` : `<span class="count err">STAAD.Pro not found</span>`;
   let h = `<div class="design-head">
       <div><h1>Analysis and design</h1>
-        <p class="muted">STAAD.Pro analyses the whole frame; Oracle designs every beam, column, slab, footing and stair to BS 8110 from its results. ${engine}</p></div>
+        <p class="muted">STAAD.Pro analyses the whole frame; Oracle designs every beam, column, slab, footing and stair to ${esc(codeShort())} from its results. ${engine}</p></div>
       <div class="design-actions">
         <span class="small muted">After every design the GA takes the sizes it needs (standard sections), and Oracle analyses again until nothing changes.</span>
         <div class="row-btns">
@@ -116,7 +134,7 @@ function drawDesignMain(progress) {
         </div></div></div>`;
   if (progress) h += runChecklist(progress, D.resize);
   if (!r) {
-    h += `<div class="card d-empty"><h2>Not analysed yet</h2><p class="muted">Check the design basis on the left, then press <b>Analyse in STAAD and design</b>. Oracle writes the STAAD model from the GA (columns fixed at foundation level, slab loads to the beams by BS 8110 Table 3.15, walls above on the beams under them, the roof), runs STAAD's engine, and designs every member. It takes seconds.</p></div>`;
+    h += `<div class="card d-empty"><h2>Not analysed yet</h2><p class="muted">Check the design basis on the left, then press <b>Analyse in STAAD and design</b>. Oracle writes the STAAD model from the GA (columns fixed at foundation level, slab loads to the beams, walls above on the beams under them, the roof), runs STAAD's engine, and designs every member. It takes seconds.</p></div>`;
     el.innerHTML = h;
     bindDesignButtons();
     return;
@@ -281,7 +299,7 @@ function drawCalc() {
     const kind = D.tab === "footings" ? ({ pad: "Pad footing", "rectangular pad": "Rectangular pad", "eccentric pad": "Eccentric pad",
       "strap footing": "Strap footing", combined: "Combined footing", strip: "Strip footing", raft: "Raft", "pile cap": "Pile cap",
       "strap beam": "Strap beam", "ground beam": "Ground beam" }[it.kind] || "Footing") : { slabs: "Slab panel", stairs: "Staircase" }[D.tab];
-    let h2 = `<div class="kind">${kind} design · BS 8110</div><h2>${esc(kind)} ${esc(it._id)}</h2>`;
+    let h2 = `<div class="kind">${kind} design · ${esc(codeShort())}</div><h2>${esc(kind)} ${esc(it._id)}</h2>`;
     if (D.tab === "stairs") h2 += stairPanel(it);
     h2 += `<ol class="calc">${(it.calc || []).map((l) => `<li class="${l.startsWith("    ") ? "provide" : ""}">${esc(l.trim())}</li>`).join("")}</ol>`;
     if ((it.problems || []).length) h2 += it.problems.map((q) => `<div class="issue error"><span class="ic">!</span><div class="m">${esc(q)}</div></div>`).join("");
@@ -293,7 +311,7 @@ function drawCalc() {
   const item = (D.tab === "beams" ? L.beams : L.columns).find((x) => x.id === D.sel);
   if (!item) { box.innerHTML = ""; return; }
   const title = D.tab === "beams" ? `Beam ${item.id} · ${item.from}–${item.to}` : `Column ${item.id} · ${item.ref}`;
-  let h = `<div class="kind">${D.tab === "beams" ? "Beam" : "Column"} design · BS 8110</div><h2>${esc(title)}</h2>`;
+  let h = `<div class="kind">${D.tab === "beams" ? "Beam" : "Column"} design · ${esc(codeShort())}</div><h2>${esc(title)}</h2>`;
   if (D.tab === "beams" && item.diagram && item.diagram.length > 2) h += momentDiagram(item);
   h += `<ol class="calc">${item.calc.map((l) => `<li class="${l.startsWith("    ") ? "provide" : ""}">${esc(l.trim())}</li>`).join("")}</ol>`;
   if (item.problems.length) h += item.problems.map((p) => `<div class="issue error"><span class="ic">!</span><div class="m">${esc(p)}</div></div>`).join("");

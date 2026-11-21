@@ -336,6 +336,24 @@ class StaadModelAndResults(unittest.TestCase):
         self.assertEqual(len(p.grid.v), n_v)
         self.assertEqual(len(p.analysis()[0]["beams"]), len(self.framed().analysis()[0]["beams"]))
 
+    def test_a_rename_that_sorts_the_other_way_keeps_every_beam(self):
+        # beam segments are keyed by their two ends in text order (Da/1 after D/1, but C'/1 before it), so a new
+        # name can flip a key's order: the beams on the line must all still be found, and nothing else change
+        p = self.framed()
+        g, ga = p.grid, p.levels[0].ga
+        before = p.analysis()[0]
+        old = g.h[1].label
+        on_it = [k for k in ga.beams if old in k.replace("~", "/").split("/")]
+        flips = lambda new: sum((a.replace(old, new) < b.replace(old, new)) != (a < b)    # noqa: E731
+                                for a, b in (k.split("~") for k in on_it))
+        new = next(n for n in ("0", "A0", "Z9", "zz") if flips(n) and all(a.label != n for a in g.v + g.h))
+        p.rename_grid(old, new)
+        self.assertTrue(all(k == "~".join(sorted(k.split("~"))) for k in ga.beams))
+        after = p.analysis()[0]
+        self.assertEqual([(b["span"], b["section"]) for b in after["beams"]], [(b["span"], b["section"]) for b in before["beams"]])
+        self.assertEqual(len(after["slabs"]), len(before["slabs"]))
+        self.assertEqual(len(after["issues"]), len(before["issues"]))
+
     def test_the_engineer_renames_and_deletes_drawing_grid_lines(self):
         p = self.framed()
         g, ga = p.grid, p.levels[0].ga

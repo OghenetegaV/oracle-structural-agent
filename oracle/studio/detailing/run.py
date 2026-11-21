@@ -65,6 +65,12 @@ def stale(project, results: Optional[dict]) -> Optional[str]:
     """Why the design results no longer describe the GA, or None when they do."""
     if not results or not results.get("levels"):
         return "Run the analysis and design first (the Design step)."
+    from ..codes import code_of, info
+    now = code_of(getattr(project, "basis", None) or {})
+    was = code_of((results.get("basis") or {}))
+    if now != was:
+        return (f"The design code is now {info(now)['short']}, but the design ran to {info(was)['short']}: "
+                "run the design again.")
     analysis = project.analysis()
     if len(analysis) != len(results["levels"]):
         return "The GA's levels have changed since the design: run the design again."
@@ -98,6 +104,24 @@ def run(project, results: dict, basis, progress: Optional[Callable] = None, out_
     why = stale(project, results)
     if why:
         raise DetailError(why)
+    from ..codes import code_of, not_ready, ready
+    from .rules import code_context
+    code = code_of(getattr(project, "basis", None) or {})
+    if not ready(code, "details"):
+        raise DetailError(not_ready(code, "details"))
+    with code_context(basis):                       # anchorages, laps and links to the project's code
+        return _run(project, results, basis, step, out_dir)
+
+
+def _run(project, results: dict, basis, step, out_dir) -> dict:
+    from .arrangement import detail_ga
+    from .beam import detail_beams
+    from .column import detail_columns
+    from .foundation import detail_foundations
+    from .foundation_design import design_foundations
+    from .slab import detail_slabs
+    from .stair import detail_stairs
+    from .starter import detail_starter
     out_dir = out_dir or details_dir(project)
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("*.png"):               # previews of an earlier run

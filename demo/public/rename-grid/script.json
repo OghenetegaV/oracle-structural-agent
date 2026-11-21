@@ -1,0 +1,35 @@
+{
+ "id": "rename-grid",
+ "title": "Rename a grid line",
+ "kicker": "Oracle Studio · Quick tip",
+ "voice": "en-NG-AbeoNeural",
+ "rate": "-4%",
+ "lines": [
+  {
+   "id": "intro",
+   "text": "This drawing marks in-between grid lines with a prime: A′, B′. But the line Oracle added here is called Da.",
+   "say": "This drawing marks in-between grid lines with a prime: A prime, B prime. But the line Oracle added here is called, D A."
+  },
+  {
+   "id": "tool",
+   "text": "Pick the Grid tool, or just press G."
+  },
+  {
+   "id": "hover",
+   "text": "Hover over the line, or its bubble, and click it."
+  },
+  {
+   "id": "type",
+   "text": "Type the new label, C′, and press Enter.",
+   "say": "Type the new label, C prime, and press Enter."
+  },
+  {
+   "id": "follow",
+   "text": "The bubbles at both ends update, and every beam and slab on the line keeps up with the new name."
+  },
+  {
+   "id": "outro",
+   "text": "Changed your mind? Undo brings it straight back."
+  }
+ ]
+}

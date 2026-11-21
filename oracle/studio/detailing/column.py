@@ -32,7 +32,7 @@ from ezdxf.enums import TextEntityAlignment
 
 from .bbs import write_csv
 from .foundation import BLINDING, KICKER
-from .rules import Register, lap, up25
+from .rules import Register, lap, link_kind, up25
 from .sheet import Drawing, general_notes
 from .style import COLUMN_SIZE, UNIT_WEIGHT
 
@@ -78,6 +78,11 @@ def column_types(project, results: dict) -> dict:
         for r in refs:
             out.setdefault(r, f"C{n_type}")
     return out
+
+
+def _ec2(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "ec2"
 
 
 def _beam_depth(level_result: dict, ref: str) -> float:
@@ -137,17 +142,22 @@ def detail_columns(project, results: dict, basis, out_dir, pads=None, number: st
 
     dwg = Drawing("Column details", project.sheet.source.stem, number, info=getattr(project, "info", None), scale=50,
                   notes=general_notes(basis, [
-                      f"Column bars lap above a {KICKER} mm kicker at every floor; laps to BS 8110 Table 3.27 "
+                      f"Column bars lap above a {KICKER} mm kicker at every floor; laps to "
+                      + ("EN 1992-1-1 cl 8.7 " if _ec2(basis) else "BS 8110 Table 3.27 ") +
                       "(compression). The bars of the storey below are cranked at the lap.",
                       "Links: closed links, with single-leg ties to the middle bars where a bar is more than 150 mm from "
-                      "a restrained bar (cl 3.12.7.2); continued through the beam-column joints; first link 50 mm above "
+                      "a restrained bar (" + ("EN 1992-1-1 cl 9.5.3(6)" if _ec2(basis) else "cl 3.12.7.2")
+                      + "); continued through the beam-column joints; first link 50 mm above "
                       "the kicker.",
                       f"Column starters stand on the footing mat with a {STARTER_FOOT} mm foot and lap the ground "
                       "storey's bars above the ground floor slab (DPC); they are scheduled here.",
                       "Levels are from natural ground (NGL +0.00).",
-                      "Bar labels: number, T (high yield) or R (mild steel), size, mark, e.g. 6T1605 = 6 T16 bars, "
-                      "mark 05. Link zones: 17R10-01-175 = 17 R10 links, mark 01, at 175. Marks start at 01 in "
-                      "each column type.",
+                      ("Bar labels: number, T (high yield, B500: links too), size, mark, e.g. 6T1605 = 6 T16 bars, "
+                       "mark 05. Link zones: 17T10-01-175 = 17 T10 links, mark 01, at 175. Marks start at 01 in "
+                       if _ec2(basis) else
+                       "Bar labels: number, T (high yield) or R (mild steel), size, mark, e.g. 6T1605 = 6 T16 bars, "
+                       "mark 05. Link zones: 17R10-01-175 = 17 R10 links, mark 01, at 175. Marks start at 01 in ")
+                      + "each column type.",
                   ]))
     plans = []
     for n_type, (sig, members) in enumerate(sorted(types.items(), key=lambda kv: order([m[0] for m in kv[1]])), start=1):
@@ -255,12 +265,12 @@ def _plan_type(n_type, refs, run, levels, elev, base, pad, basis) -> dict:
         tx, ty = _ties(bx, d, c), _ties(by, w, c)
         sg.update({"first": first, "last": last, "count": count, "bx": bx, "by": by, "tx": tx, "ty": ty})
         items.append(("link", i, {"dia": ldia, "shape": "51", "dims": {"A": up25(d - 2 * c), "B": up25(w - 2 * c)},
-                                  "n": count, "kind": "R"}))
+                                  "n": count, "kind": link_kind()}))
         if tx or ty:
             span = max(w if tx else 0, d if ty else 0) - 2 * c
             hook = round(3.5 * ldia)
             items.append(("tie", i, {"dia": ldia, "shape": "99", "dims": {"A": span, "B": hook, "C": hook},
-                                     "n": count * (tx + ty), "zone_n": count, "kind": "R"}))
+                                     "n": count * (tx + ty), "zone_n": count, "kind": link_kind()}))
         # bars
         if sg["kind"] == "ground":                       # starters: on the mat with a foot, lapping at the ground floor
             vertical = pad.h - basis.cover_foundation + (sg["yt"] - sg["yb"]) + sg["lap"]

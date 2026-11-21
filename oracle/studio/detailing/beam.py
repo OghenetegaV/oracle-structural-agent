@@ -32,7 +32,7 @@ from ezdxf.enums import TextEntityAlignment
 
 from ..bs8110 import LINK_DIA, area, beam_bars
 from .bbs import write_csv
-from .rules import Register, lap, lapped_lengths, up25
+from .rules import Register, lap, lapped_lengths, link_kind, up25
 from .sheet import Drawing, general_notes
 from .style import BEAM_SIZE, UNIT_WEIGHT
 
@@ -465,7 +465,7 @@ def _plan_elevation(project, cols, orient, label, part, mat, basis, notes, times
             z, s2 = clear / 2, s1
         pos = _link_positions(face_a, face_b, z, s1, s2)
         link_bar = {"face": "L", "member": f"links {b}x{h}", "dia": dia, "n": len(pos), "shape": "51",
-                    "dims": {"A": b - 2 * c, "B": h - 2 * c}, "kind": "R", "xa": face_a, "xb": face_b, "legs": (),
+                    "dims": {"A": b - 2 * c, "B": h - 2 * c}, "kind": link_kind(), "xa": face_a, "xb": face_b, "legs": (),
                     "at": (face_a + face_b) / 2, "row": 0}
         bars.append(link_bar)
         ranges = ((face_a, face_a + z, s1), (face_a + z, face_b - z, s2), (face_b - z, face_b, s1))
@@ -731,7 +731,7 @@ def _section_view(dwg, name: str, cut: dict, basis) -> None:
     ld = cut["link"]["dia"]
     n_t, d_t, bar_t = cut["top"]
     n_b, d_b = cut["bottom"]["n"], cut["bottom"]["dia"]
-    kind = "R" if cut["link"].get("kind") == "R" else "Y"
+    kind = cut["link"].get("kind") or "Y"
     t_text = f"{n_t}Y{d_t}-{int(bar_t['bar'].mark) if bar_t else ''}"
     l_text = f"{cut['n_links']}{kind}{ld}-{int(cut['link']['bar'].mark)}-{cut['link_s']}"
     b_text = f"{n_b}Y{d_b}-{int(cut['bottom']['bar'].mark)}"

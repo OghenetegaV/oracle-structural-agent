@@ -176,7 +176,7 @@ def beam_height(b: dict) -> float:
 
 # --- columns ------------------------------------------------------------------------------------------------------
 
-def column(ax, x0, y0, w, h, c: dict, cover: float) -> None:
+def column(ax, x0, y0, w, h, c: dict, cover: float, link: str = "R") -> None:
     """A column's section with its bars and links, and the forces on it."""
     from .detailing.column import _faces
     from .detailing.rebar3d import column_positions, corner_inset
@@ -199,7 +199,7 @@ def column(ax, x0, y0, w, h, c: dict, cover: float) -> None:
     _dim(ax, (cx + bx * s / 2, cy - by * s / 2), (cx + bx * s / 2, cy + by * s / 2), 2.4, f"{by}", vertical=True)
     f = c.get("forces") or {}
     tx = x0 + 58
-    _t(ax, tx, y0 + 4.5, f"{_bars(c.get('bars'))}, R{ld}" + (f" @ {int(c['links']['spacing'])}" if c.get("links") else ""),
+    _t(ax, tx, y0 + 4.5, f"{_bars(c.get('bars'))}, {link}{ld}" + (f" @ {int(c['links']['spacing'])}" if c.get("links") else ""),
        F + 0.5, ha="left", bold=True)
     _t(ax, tx, y0 + 9, "Design forces (ULS)", F, GREY, ha="left")
     _t(ax, tx, y0 + 14, f"$N = {f.get('N', 0):g}$ kN", F + 0.5, ha="left")

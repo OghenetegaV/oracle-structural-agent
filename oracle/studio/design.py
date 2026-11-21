@@ -30,7 +30,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from .bs8110 import LINK_EXCEPTION_SPACING, LINK_MIN_SPACING, beam_sizes, bars_text, design_beam, design_column
+from .bs8110 import LINK_EXCEPTION_SPACING, LINK_MIN_SPACING, beam_sizes, bars_text
+from . import codes
+
+
+def _engine(mat):
+    """The engine of the code the materials are for (oracle.studio.codes): Eurocode 2's, else BS 8110's."""
+    from . import ec2
+    if isinstance(mat, ec2.Materials):
+        return ec2
+    from . import bs8110
+    return bs8110
+
+
+def design_beam(*a, **k):
+    return _engine(a[7] if len(a) > 7 else k["m"]).design_beam(*a, **k)
+
+
+def design_column(*a, **k):
+    return _engine(a[6] if len(a) > 6 else k["m"]).design_column(*a, **k)
 from .staad import DesignBasis, ModelError, StaadError, build_model, parse_anl, run_engine, write_std
 
 FORMAT = "oracle-studio-design/1"
@@ -76,7 +94,14 @@ def design_elements(project, basis: DesignBasis, out: dict) -> dict:
     footings (from STAAD's reactions and the bearing pressure) and the stairs (BS 8110 section 3.10), designed with
     the frame so the Design step shows them; the Details step details the same designs."""
     elements = {"slabs": [], "footings": [], "stairs": []}
+    code = codes.code_of(basis)
+    # parts not yet available to this code are not designed at all (never to another code in their place)
+    waiting = [codes.not_ready(code, part) for part in ("slabs", "foundations", "stairs") if not codes.ready(code, part)]
+    if waiting:
+        elements["errors"] = list(waiting)
     try:
+        if not codes.ready(code, "slabs"):
+            raise _Skip
         from .detailing.slab import design_slabs
         names = [lv.ga.name for lv in project.levels]
         for k, panels in design_slabs(project, out, basis):
@@ -87,17 +112,31 @@ def design_elements(project, basis: DesignBasis, out: dict) -> dict:
                 "b1": _mesh(p.bottom.get(p.short)), "b2": _mesh(p.bottom.get("y" if p.short == "x" else "x")),
                 "deflection": list(p.deflection), "ok": p.ok, "calc": list(p.calc), "problems": list(p.notes)}
                 for p in panels]})
+    except _Skip:
+        pass
     except Exception as exc:                                    # noqa: BLE001 - the frame's design stands without them
-        elements["errors"] = [f"Slabs: {exc}"]
+        elements.setdefault("errors", []).append(f"Slabs: {exc}")
     try:
+        if not codes.ready(code, "foundations"):
+            raise _Skip
         elements["foundation"], elements["footings"] = foundation_elements(project, out, basis)
+    except _Skip:
+        pass
     except Exception as exc:                                    # noqa: BLE001
         elements.setdefault("errors", []).append(f"Footings: {exc}")
     try:
+        if not codes.ready(code, "stairs"):
+            raise _Skip
         elements["stairs"] = stair_elements(project, out, basis)
+    except _Skip:
+        pass
     except Exception as exc:                                    # noqa: BLE001
         elements.setdefault("errors", []).append(f"Stairs: {exc}")
     return elements
+
+
+class _Skip(Exception):
+    """A part not yet available to the project's code: left undesigned (oracle.studio.codes)."""
 
 
 def foundation_elements(project, results: dict, basis) -> tuple:
