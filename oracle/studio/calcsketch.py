@@ -244,8 +244,10 @@ def slab(ax, x0, y0, w, h, p: dict) -> None:
     _t(ax, tx, y0 + 16, f"$h = {p['h']}$ mm, {p.get('use') or ''}, $n = {p.get('n', 0):g}$ kN/m²", F, ha="left")
     _t(ax, tx, y0 + 21.5, f"$m_{{sx}} = {p.get('msx', 0):g}$, $m_{{sy}} = {p.get('msy', 0):g}$ kNm/m", F, ha="left")
     case = p.get("case")
-    _t(ax, tx, y0 + 27, ("one-way" if case == "1-way" else f"Table 3.14 case {case}") +
-       (", STAAD plates" if p.get("method") not in (None, "coefficients") else ""), F, GREY, ha="left")
+    _t(ax, tx, y0 + 27, ("one-way" if case == "1-way" else "STAAD plates" if p.get("method") == "plates" and p.get("code") == "aci318"
+        else f"Table 3.14 case {case}") +
+       (", STAAD plates" if p.get("method") not in (None, "coefficients") and p.get("code") != "aci318" else ""),
+       F, GREY, ha="left")
 
 
 # --- pads ---------------------------------------------------------------------------------------------------------

@@ -57,8 +57,20 @@ def detailing_code() -> str:
 
 
 def link_kind() -> str:
-    """Links as the code has them: the office's R10 mild steel under BS 8110, B500 (shown Y) under Eurocode 2."""
-    return "Y" if _CODE["code"] == "ec2" else "R"
+    """Links as the code has them: the office's R10 mild steel under BS 8110, B500 (shown Y) under Eurocode 2, Grade
+    420 deformed bars (shown Y) under ACI 318."""
+    return "Y" if _CODE["code"] in ("ec2", "aci318") else "R"
+
+
+def _aci_ld(dia: float, top: bool) -> float:
+    """ACI 318-19 Table 25.4.2.3 (clear spacing and cover at least db, stirrups or ties at least the code minimum):
+    ld = fy ψt ψe ψg / (2.1 λ√f'c) db for bars up to 20 mm (No. 19 and smaller), / (1.7 λ√f'c) db above; ψt = 1.3 for
+    top bars, ψe = 1.0 (uncoated), ψg = 1.0 to Grade 420, 1.15 to 550 (Table 25.4.2.5); √f'c ≤ 8.3; at least 300 mm."""
+    fc, fy = _CODE["fck"], _CODE["fyk"]
+    psi_g = 1.0 if fy <= 420 else 1.15 if fy <= 550 else 1.3
+    root = min(math.sqrt(fc), 8.3)
+    ld = fy * (1.3 if top else 1.0) * psi_g / ((2.1 if dia <= 20 else 1.7) * root) * dia
+    return max(ld, 300.0)
 
 
 def _ec2_lb_rqd(dia: float, poor: bool) -> float:
@@ -91,6 +103,11 @@ def anchorage(dia: float, fcu: float, kind: str = "Y", compression: bool = False
         lb = _ec2_lb_rqd(dia, False)
         lb_min = max((0.6 if compression else 0.3) * lb, 10 * dia, 100.0)
         return up25(max(lb, lb_min))
+    if _CODE["code"] == "aci318":
+        if compression:                                   # cl 25.4.9.2: ldc ≥ 0.24fy/(λ√f'c) db, 0.043fy db, 200
+            fc, fy = _CODE["fck"], _CODE["fyk"]
+            return up25(max(0.24 * fy / min(math.sqrt(fc), 8.3) * dia, 0.043 * fy * dia, 200.0))
+        return up25(_aci_ld(dia, False))
     t, c, _, _ = _row(kind, fcu)
     return up25((c if compression else t) * dia)
 
@@ -102,6 +119,11 @@ def lap(dia: float, fcu: float, kind: str = "Y", compression: bool = False, top_
     if _CODE["code"] == "ec2":
         lb = _ec2_lb_rqd(dia, top_or_corner)
         return up25(max(1.5 * lb, 0.3 * 1.5 * lb, 15 * dia, 200.0))
+    if _CODE["code"] == "aci318":
+        if compression:                                   # cl 25.5.5.1: 0.071fy db to Grade 420, else (0.13fy − 24) db
+            fy = _CODE["fyk"]
+            return up25(max((0.071 * fy if fy <= 420 else 0.13 * fy - 24.0) * dia, 300.0))
+        return up25(max(1.3 * _aci_ld(dia, top_or_corner), 300.0))    # Class B, cl 25.5.2.1
     _, _, t, c = _row(kind, fcu)
     n = c if compression else t
     if top_or_corner and not compression:

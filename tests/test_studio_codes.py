@@ -379,9 +379,235 @@ class CodesInStudio(unittest.TestCase):
             snap = c.post("/api/design/code", json={"code": "ec2"}).json()
             self.assertEqual(snap["design_code"], "ec2")
             self.assertEqual(st.project.basis["fyk"], 500.0)
+            snap = c.post("/api/design/code", json={"code": "aci318"}).json()
+            self.assertEqual(snap["design_code"], "aci318")
+            b = st.project.basis                                            # Grade 420 and ACI's minimum covers
+            self.assertEqual((b["fyk"], b["fywk"], b["cover_beam"], b["cover_slab"], b["cover_foundation"]),
+                             (420.0, 420.0, 40.0, 20.0, 75.0))
             self.assertEqual(c.post("/api/design/code", json={"code": "nonsense"}).status_code, 400)
             r = c.post("/api/export/calcs")
             self.assertEqual(r.status_code, 400)                            # no design yet / not ready for the code
+
+
+# --- ACI 318-19 (SI) -------------------------------------------------------------------------------------------------
+
+def aci_basis(**kw) -> DesignBasis:
+    return DesignBasis(**{"design_code": "aci318", **codes.info("aci318")["steel"], **codes.info("aci318")["covers"], **kw})
+
+
+@tier("unit")
+class Aci318Engine(unittest.TestCase):
+    """Against hand calculations (ACI 318-19, SI)."""
+
+    def setUp(self):
+        from oracle.studio import aci318
+        self.a = aci318
+        self.m = aci318.Materials(fck=28, fyk=420, fywk=420)
+
+    def test_flexure_tension_controlled(self):
+        f = self.a.flexure(200, 300, 500, self.m)
+        Rn = 200e6 / (0.9 * 300 * 500 ** 2)
+        rho = 0.85 * 28 / 420 * (1 - math.sqrt(1 - 2 * Rn / (0.85 * 28)))
+        self.assertAlmostEqual(f["As"], rho * 300 * 500, places=6)
+        self.assertAlmostEqual(f["a"], f["As"] * 420 / (0.85 * 28 * 300), places=6)
+        self.assertFalse(f["doubly"])
+        self.assertAlmostEqual(self.a.c_limit(self.m), 0.003 / (0.003 + 420 / 200000 + 0.003), places=9)
+        self.assertTrue(self.a.flexure(900, 225, 400, self.m)["doubly"])       # beyond tension-controlled
+        self.assertAlmostEqual(self.m.beta1, 0.85)
+        self.assertAlmostEqual(self.a.Materials(fck=35).beta1, 0.80)            # 0.05 per 7 MPa above 28
+
+    def test_minimum_steel_shear_and_depth(self):
+        self.assertAlmostEqual(self.a.as_min_beam(300, 500, self.m), 1.4 / 420 * 300 * 500, places=6)   # 1.4/fy governs
+        self.assertAlmostEqual(self.a.as_min_slab(1000, 150, self.m), 0.0018 * 1000 * 150, places=6)
+        vc, _ = self.a.vc(0, 300, 500, self.m, links=True)
+        self.assertAlmostEqual(vc, 0.17 * math.sqrt(28) * 300 * 500 / 1e3, places=6)
+        vc, _ = self.a.vc(1000 * 120 * 0.005, 1000, 120, self.m)              # no stirrups: Table 22.5.5.1(c)
+        self.assertAlmostEqual(vc, 0.66 * 1.0 * 0.005 ** (1 / 3) * math.sqrt(28) * 1000 * 120 / 1e3, places=6)
+        self.assertAlmostEqual(self.a.lambda_s(500), math.sqrt(2 / 3.0), places=9)
+        self.assertAlmostEqual(self.a.beam_min_depth(6000, True, False, self.m, 1)[0], 6000 / 18.5, places=6)
+        self.assertAlmostEqual(self.a.slab_min_depth(4000, 0, False, self.m)[0], 200.0, places=6)
+        k = math.sqrt(28)
+        self.assertAlmostEqual(self.a.punching_vc(self.m, 400, 3000), min(0.33 * k, 0.17 * k + 0.083 * 40 * 400 / 3000 * k)
+                               * self.a.lambda_s(400), places=9)
+
+    def test_a_beam_and_a_column_are_designed(self):
+        r = self.a.design_beam(6000, 300, 600, 150, 120, 160, 180, self.m, True)
+        self.assertTrue(r.ok, r.problems)
+        text = " ".join(r.calc)
+        for want in ("Rn = Mu/(φ b d²)", "cl 9.6.1.2", "Table 22.5.5.1", "cl 9.7.6.2.2", "Table 9.3.1.1"):
+            self.assertIn(want, text)
+        shallow = self.a.design_beam(4000, 225, 300, 15, 12, 15, 30, self.m, True)
+        self.assertTrue(shallow.ok, shallow.problems)                          # the code's d/2 spacing, not the shear
+        self.assertLess(shallow.links[1], 175)
+        c = self.a.design_column(1200, 40, 30, 300, 300, 2550, self.m)
+        self.assertTrue(c.ok, c.problems)
+        self.assertGreaterEqual(c.bars[2], 0.01 * 300 * 300)                   # at least 1% (cl 10.6.1.1)
+        self.assertIn("Bresler", " ".join(c.calc))
+        # double curvature (from STAAD's end moments) is less slender than single
+        single = self.a.design_column(300, 10, 8, 225, 225, 3000, self.m, m1m2=(-1.0, -1.0))
+        double = self.a.design_column(300, 10, 8, 225, 225, 3000, self.m, m1m2=(1.0, 1.0))
+        self.assertTrue(single.slender)
+        self.assertLessEqual(double.as_req, single.as_req)
+        from oracle.studio.design import _m1_m2
+        self.assertEqual(_m1_m2(10.0, -5.0), -0.5)                              # opposite signs: single curvature
+        self.assertEqual(_m1_m2(-10.0, -5.0), 0.5)
+
+
+@tier("unit")
+class Aci318Elements(unittest.TestCase):
+    """Slabs, stairs and footings to ACI 318: the same models as the other codes, ACI's loads and checks."""
+
+    def setUp(self):
+        self.b = aci_basis()
+
+    def test_an_interior_slab_panel(self):
+        from tests.test_studio_detailing import panel
+        from oracle.studio.aci_slab import design_panel
+        p = design_panel(panel(4000, 5000, ["continuous"] * 4), self.b)
+        gk, qk = 0.150 * 24 + self.b.finishes + self.b.partitions, self.b.imposed
+        self.assertAlmostEqual(p.n, max(1.2 * gk + 1.6 * qk, 1.4 * gk), places=6)
+        text = " ".join(p.calc)
+        for want in ("1.2gk + 1.6qk", "Table 8.3.1.2", "cl 8.6.1.1", "Table 22.5.5.1"):
+            self.assertIn(want, text)
+        self.assertTrue(p.ok)
+        self.assertGreaterEqual(p.bottom["x"][1] and 1000 * math.pi * p.bottom["x"][0] ** 2 / 4 / p.bottom["x"][1],
+                                0.0018 * 1000 * 150)
+        one = design_panel(panel(3000, 7000, ["continuous", "continuous", "discontinuous", "discontinuous"]), self.b)
+        self.assertTrue(one.one_way)
+        self.assertAlmostEqual(one.moments["sx_pos"], one.n * 9.0 / 8, places=6)    # wu ln²/8, cl 6.5
+
+    def test_a_dog_leg_stair(self):
+        from oracle.studio.detailing.stair import Stair, design, layout
+        st = design(layout(Stair("ST1", 3000.0, 5100.0, 3000.0)), self.b)
+        ld = st.loads
+        self.assertAlmostEqual(ld["n_flight"], 1.2 * ld["gk_flight"] + 1.6 * ld["qk"], places=6)
+        text = " ".join(st.calc)
+        self.assertIn("Table 7.3.1.1", text)
+        self.assertNotIn("cl 3.10", text)
+        self.assertGreaterEqual(1000 * math.pi * st.dist[0] ** 2 / 4 / st.dist[1], 0.0018 * 1000 * st.waist - 1e-6)
+
+    def test_footings(self):
+        from oracle.studio import aci318
+        from oracle.studio.aci_foundation import pile_share, plain_depth, punching
+        m = aci318.Materials(fck=25, fyk=420)
+        util, bo, vu, phivc = punching(1500.0, 200.0, 300.0, 300.0, 400.0, m)
+        self.assertAlmostEqual(bo, 4 * 300 + 4 * 400)
+        self.assertAlmostEqual(vu, (1500 - 200 * 0.7 * 0.7) * 1e3 / (bo * 400), places=9)
+        self.assertAlmostEqual(phivc, 0.75 * aci318.punching_vc(m, 400, bo), places=9)
+        self.assertEqual((pile_share(1000, 500, 450), pile_share(200, 500, 450)), (1.0, 0.0))   # cl 13.4.2.5
+        self.assertAlmostEqual(pile_share(500, 500, 450), 0.5)
+        h = plain_depth(150.0, 225.0, m)                                     # Chapter 14, 50 mm off for strength
+        he = h - 50
+        self.assertLessEqual(150 * 0.225 ** 2 / 2 * 1e6, 0.6 * 0.42 * 5 * 1000 * he ** 2 / 6)
+        from oracle.studio.detailing.foundation_design import Pad, design_pad
+        pad = design_pad(Pad("A/1", 0.0, 0.0, (300, 300), (4, 16), 400.0, 150.0, 720.0), self.b)
+        self.assertTrue(pad.ok, pad.problems)
+        text = " ".join(pad.calc)
+        for want in ("cl 13.2.7.1", "cl 22.6.5.2", "cl 22.8.3.2"):
+            self.assertIn(want, text)
+
+    def test_development_and_lap_lengths(self):
+        from types import SimpleNamespace
+        from oracle.studio.detailing import rules, sheet
+        with rules.code_context(SimpleNamespace(design_code="aci318", fck=25.0, fyk=420.0)):
+            self.assertEqual(rules.link_kind(), "Y")
+            self.assertEqual(rules.anchorage(16, 25), 650)                    # 420/(2.1·5)·16 = 640
+            self.assertEqual(rules.lap(16, 25), 850)                          # Class B 1.3 ld = 832
+            self.assertEqual(rules.lap(16, 25, top_or_corner=True), 1100)     # ψt = 1.3
+            self.assertEqual(rules.anchorage(25, 25), 1250)                   # 420/(1.7·5)·25 = 1235
+            self.assertEqual(rules.lap(16, 25, compression=True), 500)        # 0.071 fy db = 477
+            note = sheet.lap_note()
+            self.assertIn("ACI 318-19 CL 25.5.2", note)
+            self.assertIn("16 mm Ø HORIZONTAL - 1100 mm & VERTICAL - 850  mm", note)
+        self.assertEqual(sheet.lap_note(), sheet.OFFICE_LAP_NOTE)
+
+
+@tier("unit")
+class Aci318InStudio(CodesInStudio):
+    """The whole run on the two-storey building to ACI 318: STAAD combinations, the design of every element, the
+    detail drawings and the calculation sheets (BS 8110 and Eurocode 2 untouched)."""
+
+    def test_a_project_with_no_code_is_bs8110_and_unchanged(self):
+        pass
+
+    def test_eurocode2_combinations_and_materials(self):
+        pass
+
+    def test_eurocode2_design_of_the_frame_and_what_waits(self):
+        pass
+
+    def test_the_office_lap_table_stays_for_bs8110(self):
+        pass
+
+    def test_eurocode2_anchorages_laps_and_links(self):
+        pass
+
+    def test_the_engineer_chooses_the_code(self):
+        pass
+
+    def test_aci318_design_details_and_calcs(self):
+        import csv
+        import ezdxf
+        from oracle.studio import aci318, calcsheets
+        p = self.framed()
+        b = aci_basis()
+        p.basis = b.to_dict()
+        std = write_std(build_model(p, b), b, "t")
+        self.assertIn("1 1.2 2 1.6 3 1.6", std)
+        self.assertIsInstance(b.materials(), aci318.Materials)
+        with mock.patch.object(project_mod, "PROJECT_DIR", Path(self.tmp.name)):
+            out = design.run(p, b, anl_text=(FIXTURES / "studio_two_storey.ANL").read_text(encoding="latin-1"))
+            beams = [x for lv in out["levels"] for x in lv["beams"]]
+            cols = [c for lv in out["levels"] for c in lv["columns"]]
+            self.assertTrue(beams and all(any("Rn = Mu/(φ b d²)" in ln for ln in x["calc"]) for x in beams))
+            self.assertTrue(all(any("34 + 12(M1/M2)" in ln for ln in c["calc"]) for c in cols))
+            self.assertTrue(all(x["ok"] for x in beams))
+            el = out["elements"]
+            self.assertEqual(el.get("errors", []), [])
+            slabs = [q for lv in el["slabs"] for q in lv["panels"]]
+            self.assertTrue(slabs and all(any("1.2gk + 1.6qk" in ln for ln in q["calc"]) for q in slabs))
+            self.assertTrue(el["footings"] and all(not any("cl 3.7" in ln for ln in f["calc"]) for f in el["footings"]))
+            self.assertTrue(el["stairs"] and all(any("Table 5.3.1" in ln for ln in s["calc"]) for s in el["stairs"]))
+            from oracle.studio.detailing import run as drun
+            man = drun.run(p, out, b)
+            folder = drun.details_dir(p)
+            kinds = set()
+            for d in man["drawings"]:
+                if d.get("csv"):
+                    with open(folder / d["csv"], encoding="utf-8") as fh:
+                        kinds |= {r["Type & size"][0] for r in csv.DictReader(fh) if r.get("Bar mark")}
+                doc = ezdxf.readfile(folder / d["dxf"])
+                text = " ".join(e.dxf.text if e.dxftype() == "TEXT" else e.text
+                                for e in doc.modelspace() if e.dxftype() in ("TEXT", "MTEXT"))
+                if d["number"] != "S-001":
+                    self.assertIn("ACI 318-19 (SI units)", text, d["number"])
+                strip = [e.text for lay in doc.layouts if lay.name != "Model" for e in lay.query("MTEXT")
+                         if e.text.startswith("15. MINIMUM LAP")]
+                self.assertTrue(strip, d["number"])
+                for t in strip:
+                    self.assertIn("ACI 318-19 CL 25.5.2", t)
+                    self.assertIn("16. VERTICAL BARS INCLUDE ALL BARS POSITIONED BETWEEN 30° AND 90°", t)
+            self.assertEqual(kinds, {"Y"})                                   # Grade 420 throughout, no R
+            rebar = drun.load_rebar(p, {"ran": man["design_ran"]}) or {}
+            self.assertTrue(all(s["kind"] != "R" for s in rebar.get("sets", [])))
+            cs = calcsheets.build(p, out, b)
+            self.assertEqual(cs["code"], "aci318")
+            basis_text = " ".join(str(r[2]) for r in cs["sections"][0][2] if r[0] == "row")
+            self.assertIn("ACI 318-19", basis_text)
+            self.assertNotIn("BS 8110-1:1997", basis_text)
+            rows = [r for _t, _p, items in cs["sections"] for r in items if r[0] in ("row", "adopt")]
+            text = " ".join(str(r[2] if r[0] == "row" else r[1]) for r in rows)
+            self.assertNotIn(", R10", text)
+            refs = {x for r in rows if r[0] == "row" for x in r[1].split("\n")}
+            self.assertIn("Table 22.5.5.1", refs)
+            self.assertIn("22.6.5.2", refs)
+            members = [r for t, _p, items in cs["sections"] if t.split()[-1] in ("Slabs", "Beams", "Columns",
+                                                                                  "Foundations", "Staircases") for r in items]
+            work = [r for r in members if r[0] == "row" and "=" in r[2] and r[1] and r[1] != "STAAD"]
+            self.assertTrue(work and all("$" in r[2] for r in work))
+            slender = [r for r in members if r[0] == "row" and "34 + 12" in r[2]]
+            self.assertTrue(slender and all(r[3] in ("Slender", "Short") for r in slender))
+            self.assertEqual(calcsheets.CODE_TEXT["aci318"][0], "ACI 318-19 (SI)")
 
 
 if __name__ == "__main__":

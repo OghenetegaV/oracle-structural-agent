@@ -12,18 +12,19 @@ Role in Oracle:
     every project made before the choice existed carries on exactly as before.
 
 Dependencies:
-    oracle.studio.bs8110, ec2.
+    oracle.studio.bs8110, ec2, aci318.
 
 Consumers:
     oracle.studio.staad (combinations), design, server, web (the choice), calcsheets, detailing.run.
 
 Status:
-    Oracle Studio (design codes, phase 1: the choice, the combinations, Eurocode 2 beams and columns).
+    Oracle Studio (design codes: BS 8110, Eurocode 2 and ACI 318-19, every element, the detailing and the
+    calculation sheets).
 
 Migration/Notes:
-    Eurocode 2 is being completed element by element (beams and columns first; slabs, foundations, stairs, the
-    detailing rules and the calculation sheets next), then ACI 318. `ready` says what each code can do today, so
-    Studio says so plainly instead of designing anything to the wrong code.
+    `ready` says what each code can do, so a part not yet available to a code would be said so plainly instead of
+    designed to the wrong code. Choosing a code sets its steel, and for ACI 318 its minimum covers, in the design
+    basis.
 """
 
 from __future__ import annotations
@@ -56,7 +57,11 @@ CODES = {
         "uls": "1.2D + 1.6L", "uls_ref": "ACI 318-19 Table 5.3.1", "pattern_ref": "ACI 318-19 cl 6.4",
         "pattern_text": "alternate bays at 1.2D + 1.6L with the others at 1.2D",
         "steel": {"fyk": 420.0, "fywk": 420.0},
-        "ready": {"frame": False, "slabs": False, "foundations": False, "stairs": False, "details": False, "calcs": False},
+        # the minimum covers of ACI 318-19 Table 20.5.1.3.1 (not exposed to weather or the ground: slabs 20, beams and
+        # columns 40 to the stirrups; cast against and permanently in contact with the ground 75), set when the code
+        # is chosen; the engineer can change them in the design basis
+        "covers": {"cover_slab": 20.0, "cover_beam": 40.0, "cover_column": 40.0, "cover_foundation": 75.0},
+        "ready": {"frame": True, "slabs": True, "foundations": True, "stairs": True, "details": True, "calcs": True},
     },
 }
 
@@ -90,7 +95,8 @@ def engine(code: str):
         from . import ec2
         return ec2
     if code == "aci318":
-        raise NotImplementedError(not_ready(code, "frame"))
+        from . import aci318
+        return aci318
     from . import bs8110
     return bs8110
 
@@ -100,6 +106,9 @@ def materials(basis):
     code = code_of(basis)
     if code == "ec2":
         from .ec2 import Materials
+        return Materials(basis.fck, basis.fyk, basis.fywk, basis.cover_beam, basis.cover_column, basis.cover_slab)
+    if code == "aci318":
+        from .aci318 import Materials
         return Materials(basis.fck, basis.fyk, basis.fywk, basis.cover_beam, basis.cover_column, basis.cover_slab)
     from .bs8110 import Materials
     return Materials(basis.fcu, basis.fy, basis.fyv, basis.cover_beam, basis.cover_column, basis.cover_slab)

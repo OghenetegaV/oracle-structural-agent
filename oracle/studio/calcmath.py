@@ -55,6 +55,23 @@ SYMBOLS += [
     ("leff", r"l_{eff}"), ("ρw,min", r"\rho_{w,min}"), ("fywk", r"f_{ywk}"), ("σgd", r"\sigma_{gd}"),
     ("fctd,pl", r"f_{ctd,pl}"), ("αct,pl", r"\alpha_{ct,pl}"), ("fctk,0.05", r"f_{ctk,0.05}"), ("hF", r"h_{F}"),
 ]
+# ACI 318's symbols (aci318, aci_slab, aci_foundation, aci_stair)
+SYMBOLS += [
+    ("f'c", r"{f_{c}^{\prime}}"), ("fyt", r"f_{yt}"), ("Rn", r"R_{n}"), ("Vu", r"V_{u}"), ("Vc", r"V_{c}"), ("Vs", r"V_{s}"),
+    ("Vn", r"V_{n}"), ("vu", r"v_{u}"), ("φvc", r"\phi v_{c}"), ("φVc", r"\phi V_{c}"), ("φVn", r"\phi V_{n}"),
+    ("φMn", r"\phi M_{n}"), ("φPo", r"\phi P_{o}"), ("φBn", r"\phi B_{n}"), ("Av,min/s", r"A_{v,min}/s"),
+    ("Av/s", r"A_{v}/s"), ("Av,min", r"A_{v,min}"), ("Pu", r"P_{u}"), ("Pc", r"P_{c}"), ("Po", r"P_{o}"),
+    ("Pn", r"P_{n}"), ("Pnx", r"P_{nx}"), ("Pny", r"P_{ny}"), ("Mu,x", r"M_{u,x}"), ("Mu,y", r"M_{u,y}"),
+    ("Mu", r"M_{u}"), ("Mn", r"M_{n}"), ("Mc", r"M_{c}"), ("Ma", r"M_{a}"), ("Mcr", r"M_{cr}"), ("Mm", r"M_{m}"),
+    ("M2,min", r"M_{2,min}"), ("M1/M2", r"M_{1}/M_{2}"), ("M0", r"M_{0}"), ("Ec", r"E_{c}"), ("Ig", r"I_{g}"),
+    ("Icr", r"I_{cr}"), ("Ie", r"I_{e}"), ("β1", r"\beta_{1}"), ("εty", r"\varepsilon_{ty}"),
+    ("εcu", r"\varepsilon_{cu}"), ("εt", r"\varepsilon_{t}"), ("λs", r"\lambda_{s}"), ("λΔ", r"\lambda_{\Delta}"),
+    ("Δi", r"\Delta_{i}"), ("ρw", r"\rho_{w}"), ("Cm", r"C_{m}"), ("βdns", r"\beta_{dns}"),
+    ("(EI)eff", r"(EI)_{eff}"), ("klu/r", r"kl_{u}/r"), ("klu", r"kl_{u}"), ("lu", r"l_{u}"), ("bo", r"b_{o}"),
+    ("bw", r"b_{w}"), ("wu", r"w_{u}"), ("qu", r"q_{u}"), ("ld", r"l_{d}"), ("ln", r"l_{n}"), ("Ag", r"A_{g}"),
+    ("Ast,min", r"A_{st,min}"), ("Ast", r"A_{st}"), ("fr", r"f_{r}"), ("dtie", r"d_{tie}"), ("db", r"d_{b}"),
+    ("A1", r"A_{1}"), ("A2", r"A_{2}"), ("Sm", r"S_{m}"), ("hmin", r"h_{min}"),
+]
 SYMBOLS.sort(key=lambda st: -len(st[0]))               # the longest first ("VRd,max" before "VRd,c", "As,req" before "As")
 SYMBOL_WORDS = {w for w, _t in SYMBOLS}
 GREEK = {"β": r"\beta", "φ": r"\phi", "γ": r"\gamma", "θ": r"\theta", "α": r"\alpha", "ρ": r"\rho", "λ": r"\lambda",
@@ -62,8 +79,8 @@ GREEK = {"β": r"\beta", "φ": r"\phi", "γ": r"\gamma", "θ": r"\theta", "α": 
          "η": r"\eta"}
 SIGNS = {"≤": r" \leq ", "≥": r" \geq ", "×": r" \times ", "·": r" \cdot ", "−": "-", "→": r" \rightarrow ",
          "->": r" \rightarrow ", "<=": r" \leq ", ">=": r" \geq ", "√": r"\sqrt", "±": r"\pm ", "½": r"\frac{1}{2}",
-         "¼": r"\frac{1}{4}", "°": r"^{\circ}"}
-UNITS = ["kNm/m", "kN/m²", "kN/m³", "kN/m", "kNm", "kN", "N/mm²", "mm²/mm", "mm²/m", "mm²", "m²", "mm", "m"]
+         "¼": r"\frac{1}{4}", "°": r"^{\circ}", "⁴": r"^{4}", "⁶": r"^{6}"}
+UNITS = ["MPa", "kNm/m", "kN/m²", "kN/m³", "kN/m", "kNm", "kN", "N/mm²", "mm²/mm", "mm²/m", "mm²", "m²", "mm", "m"]
 _UNIT_RE = re.compile(r"(?<=\d)\s?(" + "|".join(re.escape(u) for u in UNITS) + r")(?![\w²³])")
 _REL = re.compile(r"(=|≤|≥|<|>|→|->)")
 

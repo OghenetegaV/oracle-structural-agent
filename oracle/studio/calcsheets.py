@@ -53,10 +53,10 @@ INK, GREY, RED, GREEN = "#111111", "#666666", "#c0221a", "#16794a"
 
 # --- reading a calculation line -----------------------------------------------------------------------------------
 
-_CODE_PREFIX = r"(?:(?:BS\s?\d{4}(?:-\d)?(?::\d{4})?|EN\s?\d{4}(?:-\d-\d)?)\s+)?"
-_REF = re.compile(_CODE_PREFIX + r"(?:cl(?:ause)?\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|Table\s*\d+(?:\.\d+)?(?:\s?[A-Z]\d?)?"
+_CODE_PREFIX = r"(?:(?:BS\s?\d{4}(?:-\d)?(?::\d{4})?|EN\s?\d{4}(?:-\d-\d)?|ACI\s?318M?(?:-\d{2})?)\s+)?"
+_REF = re.compile(_CODE_PREFIX + r"(?:cl(?:ause)?\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|Table\s*\d+(?:\.\d+)*(?:\s?[A-Z]\d?)?|Chapter\s*\d+"
                   r"|Fig(?:ure)?\.?\s*\d+(?:\.\d+)?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)")
-_PURE_REF = re.compile(r"\s*\((?:\s*" + _CODE_PREFIX + r"(?:cl\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|Table\s*\d+(?:\.\d+)?(?:\s?[A-Z]\d?)?"
+_PURE_REF = re.compile(r"\s*\((?:\s*" + _CODE_PREFIX + r"(?:cl\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|Table\s*\d+(?:\.\d+)*(?:\s?[A-Z]\d?)?|Chapter\s*\d+"
                        r"|Fig\.?\s*\d+(?:\.\d+)?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)\s*[,;]?\s*)+\)")
 _NUM = r"(-?\d+(?:\.\d+)?)"
 
@@ -65,15 +65,15 @@ def refs_of(text: str) -> list:
     """The code references a calculation line cites, as the Ref column writes them ("3.7.7", "Table 3.8")."""
     out = []
     for m in _REF.finditer(text):
-        r = re.sub(r"^cl(?:ause)?\.?\s*", "", m.group(0).strip())
-        r = r.replace("BS 8110 ", "").replace("BS8110 ", "").replace("EN 1992-1-1 ", "")
+        r = m.group(0).strip().replace("BS 8110 ", "").replace("BS8110 ", "").replace("EN 1992-1-1 ", "")
+        r = re.sub(r"^cl(?:ause)?\.?\s*", "", r.replace("ACI 318-19 ", ""))
         r = re.sub(r"[Ee]xpression\s*\(?(\d+\.\d+[a-z]?)\)?", r"Exp. \1", r)
         if r not in out:
             out.append(r)
     return out
 
 
-_CL = r"(?:EN\s?\d{4}(?:-\d-\d)?\s+)?(?:cl\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)"
+_CL = r"(?:(?:EN\s?\d{4}(?:-\d-\d)?|ACI\s?318M?(?:-\d{2})?)\s+)?(?:cl\.?\s*\d+(?:\.\d+)+(?:\(\d+\))?|[Ee]xpression\s*\(?\d+\.\d+[a-z]?\)?)"
 
 
 def strip_refs(text: str) -> str:
@@ -117,6 +117,8 @@ def output_of(text: str) -> tuple:
         return ("OK", "ok") if a <= b + 1e-9 else ("NOT OK", "bad")
     if re.search(r":\s*slender\b", t):
         return "Slender", "out"
+    if re.search(r":\s*short\b", t):
+        return "Short", "out"
     if re.search(r"does not pass|fails?\b", t, re.I):
         return "NOT OK", "bad"
     return "", ""
@@ -158,11 +160,13 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     failed += [f"stair {s['type']}" for s in el.get("stairs", []) if not s.get("ok")]
     sections = []
     from .codes import code_of
-    ec = code_of(basis) == "ec2"
-    lk_ = "Y" if ec else "R"                                # links: B500 under Eurocode 2, mild steel under BS 8110
+    code = code_of(basis)
+    ec = code == "ec2"
+    aci = code == "aci318"
+    lk_ = "Y" if (ec or aci) else "R"                       # links: B500 / Grade 420 under EC2 / ACI, mild steel under BS
 
     # 1. design basis
-    rows = _ec2_basis_rows(basis) if ec else [("h2", "Codes of practice"),
+    rows = _ec2_basis_rows(basis) if ec else _aci_basis_rows(basis) if aci else [("h2", "Codes of practice"),
             ("row", "", "Structural use of concrete: BS 8110-1:1997 (design), BS 8110-2:1985 where cited.", "", "", 0),
             ("row", "", "Loading: BS 6399-1:1996 (dead and imposed), BS 6399-3:1988 (imposed roof).", "", "", 0),
             ("row", "", "Reinforcement: BS 4449:2005 (high yield), BS 8666:2005 (scheduling, bending).", "", "", 0),
@@ -217,18 +221,27 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     if ec:
         rows = [(r[0], r[1].replace("BS 6399-1\nTable 1", "EN 1991-1-1\nTable 6.2").replace("BS 6399-1", "EN 1991-1-1"),
                  *r[2:]) if r[0] == "row" else r for r in rows]
+    if aci:
+        rows = [(r[0], r[1].replace("BS 6399-1\nTable 1", "ASCE 7\nTable 4.3-1").replace("BS 6399-1", "ASCE 7"), *r[2:])
+                if r[0] == "row" else ("h2", r[1].replace("(Gk)", "(D)").replace("Imposed loads (Qk)", "Live loads (L)"))
+                for r in rows]
     for key in loads_mod.ORDER:
         label, q, _words, ref = loads_mod.USES[key]
         if key in ("roof", "default"):
             continue
-        rows.append(("row", "" if ec else (ref.replace("Table 1 ", "") if ref else ""), f"{label}", f"{q:g} kN/m²", "out", 1))
+        rows.append(("row", "" if (ec or aci) else (ref.replace("Table 1 ", "") if ref else ""), f"{label}", f"{q:g} kN/m²",
+                     "out", 1))
     rows += [("row", "", f"Not labelled on the plans: {basis.imposed:g} kN/m² (design basis)", f"{basis.imposed:g} kN/m²", "out", 1),
-             ("row", "EN 1991-1-1" if ec else "BS 6399-3", f"Roof: {basis.roof_imposed:g} kN/m²", f"{basis.roof_imposed:g} kN/m²", "out", 1),
+             ("row", "EN 1991-1-1" if ec else "ASCE 7" if aci else "BS 6399-3", f"Roof: {basis.roof_imposed:g} kN/m²", f"{basis.roof_imposed:g} kN/m²", "out", 1),
              ("row", "", "Staircases: 3.0 kN/m²", "3.0 kN/m²", "out", 1)]
     if ec:
         rows.append(("note", "Imposed loads are the values Studio uses for each use (those of BS 6399-1 Table 1), taken "
                              "as the characteristic qk of the matching EN 1991-1-1 category. Engineer to confirm each "
                              "against Table 6.2 of the UK National Annex to EN 1991-1-1 for this building."))
+    if aci:
+        rows.append(("note", "Live loads are the values Studio uses for each use (those of BS 6399-1 Table 1). Engineer "
+                             "to confirm each against ASCE/SEI 7 Table 4.3-1 for this building (stairs and exits there "
+                             "are 4.79 kN/m², against the 3.0 kN/m² used)."))
     sections.append(("2  Loads", "Loads", rows))
 
     # 3. analysis
@@ -238,7 +251,8 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
             ("row", "", f"{model.get('members', 0)} members, {model.get('joints', 0)} joints, {model.get('plates', 0)} plates, "
                         f"{model.get('supports', 0)} supports (pinned)", "", "", 0),
             ("row", "", "Load cases: 1 dead (self-weight, finishes, partitions, walls, roof), 2 imposed; combinations at "
-                        + ("1.35Gk + 1.5Qk (EN 1990 expression 6.10, UK NA)" if ec else "1.4Gk + 1.6Qk") + " with every bay loaded"
+                        + ("1.35Gk + 1.5Qk (EN 1990 expression 6.10, UK NA)" if ec else
+                           "1.2D + 1.6L (ACI 318-19 Table 5.3.1)" if aci else "1.4Gk + 1.6Qk") + " with every bay loaded"
                         + (f", and {len(model.get('patterns') or [])} pattern arrangements: "
                            + "; ".join(model.get("patterns") or []) if model.get("patterns") else ""), "", "", 0)]
     gap = re.compile(r"not in the model|no beam|has no|missing|not carried", re.I)
@@ -280,7 +294,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
         for p in lvs.get("panels", []):
             rows.append(("h3", f"Panel {p['id']}: {p['lx'] / 1000:.2f} × {p['ly'] / 1000:.2f} m, h = {p['h']} mm, "
                                f"{p.get('use') or ''} (qk {p.get('qk', 0):g} kN/m²)"))
-            rows.append(("fig", 40.0, lambda ax, x, y, w, h, p=p: sk.slab(ax, x, y, w, h, p)))
+            rows.append(("fig", 40.0, lambda ax, x, y, w, h, p={**p, "code": code}: sk.slab(ax, x, y, w, h, p)))
             rows += rows_of(p.get("calc"))
             rows.append(_adopt(p.get("ok"), f"h = {p['h']}: B1 {p.get('b1', '')}, B2 {p.get('b2', '')}", p.get("problems")))
     if rows:
@@ -410,7 +424,7 @@ def build(project, results: dict, basis, stale: Optional[str] = None) -> dict:
     elif failed:
         status = f"NOT FOR APPROVAL: {len(failed)} member{'s' if len(failed) != 1 else ''} fail the design"
     return {"sections": sections, "status": status, "failed": failed, "info": info, "ran": results.get("ran"),
-            "counts": counts, "title": info.get("title") or project.sheet.source.stem, "code": "ec2" if ec else "bs8110"}
+            "counts": counts, "title": info.get("title") or project.sheet.source.stem, "code": code}
 
 
 # what the sheets say the design is to, by code: (footer and PDF subject, cover "Design code", cover "Loading")
@@ -419,7 +433,68 @@ CODE_TEXT = {
     "ec2": ("Eurocode 2 (EN 1992-1-1:2004, UK NA)",
             "EN 1992-1-1:2004 Eurocode 2: Design of concrete structures, with the UK National Annex",
             "EN 1990:2002 and EN 1991-1-1:2002, with their UK National Annexes"),
+    "aci318": ("ACI 318-19 (SI)",
+               "ACI 318-19 Building Code Requirements for Structural Concrete (SI units, ACI 318M-19)",
+               "ACI 318-19 Table 5.3.1 combinations; load values to be confirmed against ASCE/SEI 7"),
 }
+
+
+def _aci_basis_rows(basis) -> list:
+    """The design basis of an ACI 318 project. The clause numbers are written from knowledge of ACI 318-19 (SI), to be
+    checked against the office's copy."""
+    from .aci318 import Materials
+    m = Materials(basis.fck, basis.fyk, basis.fywk)
+    return [
+        ("h2", "Codes of practice"),
+        ("row", "", "Structural concrete: ACI 318-19, Building Code Requirements for Structural Concrete, SI units "
+                    "(ACI 318M-19).", "", "", 0),
+        ("row", "", "Load combinations: ACI 318-19 Chapter 5; load values to ASCE/SEI 7 (see the loads).", "", "", 0),
+        ("row", "", "Reinforcement: deformed bars to ASTM A615M / A706M, Grade 420; scheduling and bending as BS 8666:2005 "
+                    "(the office's practice), bend diameters at least those of ACI 318-19 cl 25.3.", "", "", 0),
+        ("row", "", "Foundations: footings sized from the allowable bearing pressure under service loads (cl 13.3.1.1); "
+                    "the bearing pressure is the site investigation's.", "", "", 0),
+        ("h2", "Materials"),
+        ("row", "19.2.1", f"Concrete: specified compressive strength f'c = {m.fc:g} MPa (cylinder), normalweight (λ = 1.0); "
+                          f"density {basis.concrete_density:g} kN/m³", f"f'c = {m.fc:g}", "out", 0),
+        ("row", "", f"Main bars: Grade {m.fy:g} deformed (Y), fy = {m.fy:g} MPa", f"fy = {m.fy:g}", "out", 0),
+        ("row", "", f"Stirrups and ties: Grade {basis.fywk:g} deformed (Y), fyt = {basis.fywk:g} MPa", f"fyt = {basis.fywk:g}",
+         "out", 0),
+        ("row", "Table 21.2.1\nTable 21.2.2", "Strength reduction factors: φ = 0.90 tension-controlled, 0.65 "
+                                             "compression-controlled (tied), between by εt; 0.75 shear; 0.60 plain "
+                                             "concrete; 0.65 bearing", "", "", 0),
+        ("row", "22.2.2", f"Rectangular stress block 0.85f'c over a = β1c, β1 = {m.beta1:.2f}, εcu = 0.003; "
+                          f"Ec = 4700√f'c = {m.Ec:.0f} MPa (cl 19.2.2.1)", "", "", 0),
+        ("h2", "Specified cover to the outermost reinforcement (stirrups and ties included)"),
+        ("row", "20.5.1.3", f"Slabs {basis.cover_slab:g} mm; beams {basis.cover_beam:g} mm; columns {basis.cover_column:g} mm; "
+                            f"foundations {basis.cover_foundation:g} mm", "", "", 0),
+        ("note", "ACI 318-19 Table 20.5.1.3.1 minimum covers: not exposed to weather or in contact with the ground, slabs "
+                 "20 mm, beams and columns 40 mm; cast against and permanently in contact with the ground 75 mm. "
+                 "Engineer to confirm the covers against the exposure and the fire resistance required."),
+        ("h2", "Analysis and design assumptions"),
+        ("row", "Table 5.3.1", "Factored loads: U = 1.2D + 1.6L, not less than 1.4D. Serviceability by the minimum "
+                               "thicknesses of Tables 7.3.1.1, 8.3.1.2 and 9.3.1.1, else by computed deflections "
+                               "(cl 24.2) against l/240 (Table 24.2.2).", "", "", 0),
+        ("row", "6.4", "Arrangement of live load: all spans loaded with 1.2D + 1.6L, and alternate spans loaded, the "
+                       "others with 1.2D; members designed for the envelope.", "", "", 0),
+        ("row", "", "The frame is analysed in three dimensions in STAAD.Pro (beams and columns as line members, the "
+                    "slabs as plates meshed to the beams), an elastic analysis (cl 6.6); columns pinned at foundation "
+                    "level; beams pinned at their discontinuous ends.", "", "", 0),
+        ("row", "6.6.4", "Columns: nonsway (braced), k = 1.0; slenderness to cl 6.2.5, moment magnification to cl 6.6.4.5 "
+                         "with M1/M2 from the analysis; biaxial bending by Bresler's reciprocal load method.", "", "", 0),
+        ("row", "8.2.1", "Two-way slabs from the STAAD.Pro plate moments (Wood-Armer); one-way slabs by the approximate "
+                         "moments of cl 6.5.", "", "", 0),
+        ("note", "Lateral loads (wind and earthquake, ASCE/SEI 7) are not included in the analysis: the structure is "
+                 "taken as braced against sway by its walls, and no seismic detailing (Chapter 18) is provided. Engineer "
+                 "to confirm, or provide a lateral load analysis."),
+        ("note", "The ACI clause numbers in these calculations are those of ACI 318-19 as Oracle Studio has them; engineer "
+                 "to check them against the office's copy."),
+        ("h2", "Heights and ground"),
+        ("row", "", f"Floor to floor {basis.storey_height:g} m"
+                    + (f" (storeys: {', '.join(f'{h:g}' for h in basis.storey_heights)} m)" if basis.storey_heights else "")
+                    + f"; top of footings {basis.foundation_depth:g} m below the ground floor; ground floor "
+                      f"{basis.ground_above_ngl:g} m above natural ground.", "", "", 0),
+        ("row", "", f"Allowable bearing pressure of the ground {basis.bearing:g} kN/m² (from the site investigation)",
+         f"{basis.bearing:g} kN/m²", "out", 0)]
 
 
 def _ec2_basis_rows(basis) -> list:

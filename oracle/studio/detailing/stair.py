@@ -624,6 +624,9 @@ def design(st: Stair, basis) -> Stair:
     if code_of(basis) == "ec2":                                        # a Eurocode 2 project
         from ..ec2_stair import design as ec2_design
         return ec2_design(st, basis)
+    if code_of(basis) == "aci318":                                     # an ACI 318 project
+        from ..aci_stair import design as aci_design
+        return aci_design(st, basis)
     if not st.flights:
         layout(st)
     if st.spiral:
@@ -799,9 +802,12 @@ def detail_stairs(project, results: dict, basis, out_dir, stairs: Optional[list]
     dwg = Drawing("Staircase details", project.sheet.source.stem, number, info=getattr(project, "info", None), scale=50,
                   notes=general_notes(basis, [
                       ("Staircases designed to Eurocode 2 (EN 1992-1-1, UK NA), each in the scheme noted on its arrangement: "
-                       if _ec2_stair(basis) else "Staircases designed to BS 8110-1 section 3.10, each in the scheme noted on its arrangement: ") +
+                       if _ec2_stair(basis) else
+                       "Staircases designed to ACI 318-19 (SI) as one-way slabs, each in the scheme noted on its arrangement: "
+                       if _aci_stair(basis) else "Staircases designed to BS 8110-1 section 3.10, each in the scheme noted on its arrangement: ") +
                       "flights spanning along with their landings to the walls or beams under the landings' far "
-                      "edges, unless noted otherwise. Imposed load 3.0 kN/m² (BS 6399-1).",
+                      "edges, unless noted otherwise. Imposed load 3.0 kN/m² (BS 6399-1"
+                      + ("; to be confirmed against ASCE 7)." if _aci_stair(basis) else ").") ,
                       "Landings stand on 225 mm blockwalls, hollows filled with lean concrete, unless noted otherwise.",
                       "Winders are formed in concrete on the landing slab, cast with it.",
                       "Plans and sections are drawn full size.",
@@ -872,6 +878,11 @@ def _rebar(project, results, basis, st, geoms, lands, number, n_type) -> list:
 def _ec2_stair(basis) -> bool:
     from ..codes import code_of
     return code_of(basis) == "ec2"
+
+
+def _aci_stair(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "aci318"
 
 
 def _sheet_title(dwg, text: str) -> None:

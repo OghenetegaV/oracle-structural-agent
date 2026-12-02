@@ -35,10 +35,12 @@ from . import codes
 
 
 def _engine(mat):
-    """The engine of the code the materials are for (oracle.studio.codes): Eurocode 2's, else BS 8110's."""
-    from . import ec2
+    """The engine of the code the materials are for (oracle.studio.codes): Eurocode 2's, ACI 318's, else BS 8110's."""
+    from . import aci318, ec2
     if isinstance(mat, ec2.Materials):
         return ec2
+    if isinstance(mat, aci318.Materials):
+        return aci318
     from . import bs8110
     return bs8110
 
@@ -252,9 +254,10 @@ def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_te
     results = parse_anl(anl_text)
     if results["errors"]:
         raise StaadError("STAAD reported errors: " + " | ".join(results["errors"][:3]))
-    say("Designing to BS 8110", "")
+    short = codes.info(codes.code_of(basis))["short"]
+    say(f"Designing to {short}", "")
     out = design_all(project, basis, model, results)
-    say("Designing the slabs, footings and stairs", "BS 8110")
+    say("Designing the slabs, footings and stairs", short)
     out["elements"] = design_elements(project, basis, out)
     out["std"] = str(std)
     results_path(project).write_text(to_json(out), encoding="utf-8")
@@ -356,6 +359,7 @@ def design_all(project, basis: DesignBasis, model: dict, results: dict) -> dict:
                 continue
             seg = segs[0]
             N = Mz = My = None
+            curv = [1.0, 1.0]                               # M1/M2 about z and y: the least favourable of any arrangement
             for cmb in combos:                              # the largest axial load and moments of any arrangement
                 ends = results["ends"].get((seg["id"], cmb), [])
                 if len(ends) < 2:
@@ -364,6 +368,8 @@ def design_all(project, basis: DesignBasis, model: dict, results: dict) -> dict:
                 N = max(N or 0.0, f1[0], -f2[0])
                 Mz = max(Mz or 0.0, abs(f1[5]), abs(f2[5]))
                 My = max(My or 0.0, abs(f1[4]), abs(f2[4]))
+                for n_, i in enumerate((5, 4)):
+                    curv[n_] = min(curv[n_], _m1_m2(f1[i], f2[i]))
             if N is None:
                 continue
             length = _length(model, seg) * 1000
@@ -375,7 +381,8 @@ def design_all(project, basis: DesignBasis, model: dict, results: dict) -> dict:
             # braced; top monolithic with the beams (end condition 2), foot pinned on the footing in the ground
             # storey (condition 3), BS 8110 Table 3.19
             beta = 0.95 if k == 0 else 0.85
-            d = design_column(N, Mz, My, sy, sx, lo, mat, beta_eff=beta)
+            extra = {"m1m2": tuple(curv)} if _engine(mat).__name__.endswith("aci318") else {}
+            d = design_column(N, Mz, My, sy, sx, lo, mat, beta_eff=beta, **extra)
             if d.suggest:
                 short, long_ = d.suggest
                 axis = c.get("long_axis") or ("x" if (sx > sy or (sx == sy and Mz >= My)) else "y")
@@ -410,6 +417,16 @@ def design_all(project, basis: DesignBasis, model: dict, results: dict) -> dict:
             "totals": {"dead": round(sum((x["dead"] or {}).get("fy", 0) for x in reactions)),
                        "imposed": round(sum((x["imposed"] or {}).get("fy", 0) for x in reactions)),
                        "uls": round(sum((x["uls"] or {}).get("fy", 0) for x in reactions))}}
+
+
+def _m1_m2(a: float, b: float) -> float:
+    """M1/M2 of a column from its two end moments as STAAD gives them (both ends in the member's local axes): the
+    smaller over the larger, negative in single curvature. The member is in equilibrium, so end moments of opposite
+    sign bend it in single curvature and of the same sign in double (the sign convention of ACI 318-19 cl 6.2.5.1)."""
+    big = max(abs(a), abs(b))
+    if big < 1e-6:
+        return 0.0
+    return min(abs(a), abs(b)) / big * (1.0 if a * b > 0 else -1.0)
 
 
 def _beam_question(b: dict, d, forces, mat, allowed: bool, dismissed: bool) -> Optional[dict]:

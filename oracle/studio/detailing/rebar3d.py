@@ -34,7 +34,7 @@ from __future__ import annotations
 import math
 from typing import Optional
 
-from .rules import bend_radius
+from .rules import bend_radius, link_kind
 
 ROUND = 1                  # mm decimals kept
 
@@ -644,7 +644,7 @@ def foundation_sets(fd, reg, basis, drawing: str) -> list:
             at = [(v[0] * (w - ws[0]), v[1] * (w - ws[0]), 0.0) for w in ws]
             out.append(bar_set("foundation", -1, owner, f"{gb.type} {gb.name}", drawing, bar, f"{n}Y{dia}-{bar.mark}-{face}",
                                face, pts, at))
-        bl = find_bar(reg, f"{gb.type} links", dl, "51", {"A": b - 2 * c, "B": h - 2 * c}, kind="R")
+        bl = find_bar(reg, f"{gb.type} links", dl, "51", {"A": b - 2 * c, "B": h - 2 * c}, kind=link_kind())
         if bl is not None:
             loop = link_loop(b - 2 * c - dl, h - 2 * c - dl, dl)
             zc = top - h / 2

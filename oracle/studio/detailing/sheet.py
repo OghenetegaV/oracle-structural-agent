@@ -391,7 +391,7 @@ class Drawing:
         """The title block's fields on one sheet: the drawing's own (title, scale, sheet, drawing code, file) and the
         engineer's (Details step), each tagged so the engineer's can be rewritten in the finished DXF."""
         for e in lay.query("MTEXT"):
-            if detailing_code() == "ec2" and e.text.startswith("15. MINIMUM LAP LENGTHS") and "\\P16." in e.text:
+            if detailing_code() in ("ec2", "aci318") and e.text.startswith("15. MINIMUM LAP LENGTHS") and "\\P16." in e.text:
                 e.text = lap_note() + e.text[e.text.index("\\P16."):]      # item 16 stays as the office wrote it
             key = {"DRAWING LIST": "drawing_title", "1:100": "scale", "1 of 1": "sheet"}.get(e.plain_text().strip())
             if key:
@@ -530,6 +530,14 @@ def code_note(basis) -> list:
     are written for it). The office's general notes stay exactly as the office wrote them; this note says what
     governs where they differ."""
     from ..codes import code_of
+    if code_of(basis) == "aci318":
+        fc, fy = getattr(basis, "fck", 25.0), getattr(basis, "fyk", 420.0)
+        return [f"DESIGN CODE: designed and detailed to ACI 318-19 (SI units), factored loads to ACI 318-19 Table 5.3.1 "
+                f"(1.2D + 1.6L, at least 1.4D). Concrete f'c = {fc:g} MPa (specified cylinder strength). All "
+                f"reinforcement Grade {fy:g} deformed bars (fy = {fy:g} MPa, ASTM A615M / A706M), stirrups and ties "
+                "included (marked Y). Development lengths and laps to ACI 318-19 Chapter 25 (tension laps Class B, "
+                "1.3 ld; top bars ψt = 1.3), as dimensioned on this drawing. Where the general notes differ, this note "
+                "governs."]
     if code_of(basis) != "ec2":
         return []
     fck = getattr(basis, "fck", 25.0)
@@ -546,6 +554,13 @@ def lap_note() -> str:
     from EN 1992-1-1 cl 8.7.3: l0 = 1.5 lb,rqd, horizontal bars taken in poor bond (η1 = 0.7, as the top of a
     member), vertical bars in good bond, for the project's concrete and steel (detailing.rules.lap)."""
     from .rules import _CODE, lap
+    if _CODE["code"] == "aci318":
+        fc, fy = _CODE["fck"], _CODE["fyk"]
+        rows = "".join(f"       {d} mm Ø HORIZONTAL - {lap(d, fc, top_or_corner=True):<4} mm & VERTICAL - "
+                       f"{lap(d, fc):<4} mm\\P" for d in (12, 16, 20, 25))
+        return ("15. MINIMUM LAP LENGTHS OF REINFORCEMENT IN ACCORDANCE TO ACI 318-19 CL 25.5.2, CLASS B, 1.3 ld.\\P\\P"
+                f"   SPECIFIED YIELD STRENGTH fy={fy:g} N/mm² (GRADE {fy:g})\\P\\P"
+                f"   CONCRETE f'c={fc:g} N/mm²\\P\\P" + rows + "       ")
     if _CODE["code"] != "ec2":
         return OFFICE_LAP_NOTE
     fck, fyk = _CODE["fck"], _CODE["fyk"]

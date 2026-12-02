@@ -208,7 +208,7 @@ function elementTable(r, tab) {
   if (tab === "slabs") {
     head = "<th>Panel</th><th>Use</th><th>qk</th><th>lx × ly (m)</th><th>h</th><th>Case</th><th>From</th><th>Msx / Msy (kNm/m)</th><th>Short span</th><th>Long span</th><th>Span/d (allowed)</th><th>Status</th>";
     body = items.map((x) => row(x, `<td><b>${esc(x.id)}</b></td><td>${esc(x.use || "")}</td><td>${x.qk}</td><td>${(x.lx / 1000).toFixed(2)} × ${(x.ly / 1000).toFixed(2)}</td>
-      <td>${x.h}</td><td>${esc(String(x.case))}</td><td>${x.method === "plates" ? "STAAD plates" : x.case === "1-way" ? "Table 3.12" : "Table 3.14"}</td>
+      <td>${x.h}</td><td>${esc(String(x.case))}</td><td>${x.method === "plates" ? "STAAD plates" : (S.snap && S.snap.design_code) === "aci318" ? (x.case === "1-way" ? "ACI 6.5" : "Coefficients") : x.case === "1-way" ? "Table 3.12" : "Table 3.14"}</td>
       <td>${x.msx} / ${x.msy}</td><td>${esc(x.b1)}</td><td>${esc(x.b2)}</td><td>${x.deflection[0]} (${x.deflection[1]})</td><td>${okChip(x.ok)}</td>`)).join("");
   } else if (tab === "footings") {
     head = "<th>Footing</th><th>Kind</th><th>Under</th><th>Size (mm)</th><th>Depth</th><th>Bars</th><th>Pressure</th><th>Status</th>";
@@ -329,7 +329,7 @@ const STAIR_SCHEMES = { along: "Flights span along", landings_across: "Landings 
 
 /* A stair: what was read from the plan, the scheme it is designed in (the engineer can change it), each flight. */
 function stairPanel(it) {
-  if (it.spiral) return `<p class="muted">A spiral or helical stair: BS 8110 has no method for it. Design it as a space structure, or use a precast or steel spiral stair.</p>`;
+  if (it.spiral) return `<p class="muted">A spiral or helical stair: ${esc(codeShort())} has no simple method for it. Design it as a space structure, or use a precast or steel spiral stair.</p>`;
   const opts = (it.schemes || []).map((o) => `<option value="${esc(o.key)}" ${o.key === it.scheme ? "selected" : ""}>${esc(o.label)}</option>`).join("");
   const fl = (it.flights || []).map((f) => `<tr><td>${f.n}</td><td>${f.risers}</td><td>${f.width}</td><td>${esc(f.foot)} → ${esc(f.head)}</td>
     <td>${esc(f.span)}</td><td>${f.L}</td><td>${f.M}</td><td>${esc(f.main)}</td><td>${f.ok ? "✓" : "✗"}</td></tr>`).join("");

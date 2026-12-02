@@ -74,6 +74,11 @@ def _ec2(basis) -> bool:
     return code_of(basis) == "ec2"
 
 
+def _aci(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "aci318"
+
+
 def detail_foundations(project, results, basis, out_dir, pads=None, number: str = "S-101", fd=None) -> dict:
     fd = fd if fd is not None else design_foundations(project, results, basis)
     pads = fd.pads
@@ -82,9 +87,11 @@ def detail_foundations(project, results, basis, out_dir, pads=None, number: str 
                 + (", with combined footings where pads would crowd one another" if fd.combined else "")
                 + (", strap footings on the site boundary" if any(b.kind == "strap" for b in fd.beams) else "") + ".",
         "raft": "A raft under the whole building, designed as an inverted flat slab ("
-                + ("EN 1992-1-1, punching cl 6.4" if _ec2(basis) else "BS 8110 cl 3.7") + ")"
+                + ("EN 1992-1-1, punching cl 6.4" if _ec2(basis) else "ACI 318-19, direct design method cl 8.10, "
+                   "two-way shear cl 22.6" if _aci(basis) else "BS 8110 cl 3.7") + ")"
                 + (", thickened under the columns" if fd.raft is not None and fd.raft.drop else "") + ".",
-        "piles": "Piles with pile caps (" + ("EN 1992-1-1" if _ec2(basis) else "BS 8110 cl 3.11.4") + "). "
+        "piles": "Piles with pile caps (" + ("EN 1992-1-1" if _ec2(basis) else "ACI 318-19 cl 13.4" if _aci(basis)
+                                            else "BS 8110 cl 3.11.4") + "). "
                  + pile_spec(basis) + ".",
     }
     dwg = Drawing("Foundation layout and details", project.sheet.source.stem, number, info=getattr(project, "info", None),

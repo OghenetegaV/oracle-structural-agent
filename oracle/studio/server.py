@@ -679,7 +679,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         if code not in CODES:
             raise HTTPException(400, f"Unknown design code {code!r}.")
         with state.lock:
-            p.basis = {**design_mod.DesignBasis.from_dict(p.basis).to_dict(), "design_code": code, **info(code)["steel"]}
+            p.basis = {**design_mod.DesignBasis.from_dict(p.basis).to_dict(), "design_code": code, **info(code)["steel"],
+                       **info(code).get("covers", {})}
             p.save()
             return changed()
 

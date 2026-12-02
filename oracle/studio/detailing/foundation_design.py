@@ -73,9 +73,18 @@ def _ec2(basis) -> bool:
     return code_of(basis) == "ec2"
 
 
+def _aci(basis) -> bool:
+    """An ACI 318 project: its footings are designed by oracle.studio.aci_foundation (same methods, its checks)."""
+    from ..codes import code_of
+    return code_of(basis) == "aci318"
+
+
 def _gamma_g(basis) -> float:
-    """The ultimate factor on permanent load (walls, own weight): the project's code's (oracle.studio.codes)."""
+    """The ultimate factor on permanent load (walls, own weight): the project's code's (oracle.studio.codes); under ACI
+    318 dead load alone takes 1.4D (Table 5.3.1)."""
     from ..codes import code_of, info
+    if code_of(basis) == "aci318":
+        return 1.4
     return info(code_of(basis))["gamma_g"]
 
 
@@ -167,6 +176,9 @@ def design_pad(pad: Pad, basis, size: Optional[tuple] = None, ecc: tuple = (0.0,
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import design_pad as ec2_pad
         return ec2_pad(pad, basis, size, ecc, strapped)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import design_pad as aci_design_pad
+        return aci_design_pad(pad, basis, size, ecc, strapped)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
     N = pad.gk + pad.qk
@@ -356,6 +368,9 @@ def design_ground_beam(gb: GroundBeam, basis, reversible: bool = False) -> Groun
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import design_ground_beam as ec2_gb
         return ec2_gb(gb, basis, reversible)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import design_ground_beam as aci_design_ground_beam
+        return aci_design_ground_beam(gb, basis, reversible)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     b = gb.width
     vmax = min(0.8 * math.sqrt(fcu), 5.0)
@@ -514,6 +529,9 @@ def design_combined(cf: Combined, basis) -> Combined:
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import design_combined as ec2_cf
         return ec2_cf(cf, basis)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import design_combined as aci_design_combined
+        return aci_design_combined(cf, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
     cols = cf.pads
@@ -643,6 +661,9 @@ def design_strip(s: Strip, basis) -> Strip:
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import design_strip as ec2_strip
         return ec2_strip(s, basis)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import design_strip as aci_design_strip
+        return aci_design_strip(s, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     q = basis.bearing
     rho = basis.concrete_density
@@ -721,6 +742,9 @@ def design_raft(raft: Raft, pads: list, walls: float, spans: tuple, basis) -> Ra
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import design_raft as ec2_raft
         return ec2_raft(raft, pads, walls, spans, basis)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import design_raft as aci_design_raft
+        return aci_design_raft(raft, pads, walls, spans, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     A = (raft.x1 - raft.x0) * (raft.y1 - raft.y0) / 1e6
     Ns = sum(p.gk + p.qk for p in pads) + walls
@@ -854,6 +878,9 @@ def design_cap(cap: PileCap, basis) -> PileCap:
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import design_cap as ec2_cap
         return ec2_cap(cap, basis)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import design_cap as aci_design_cap
+        return aci_design_cap(cap, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     phi = basis.pile_dia
     P = basis.pile_capacity
@@ -934,6 +961,9 @@ def _cap_by_bending(cap: PileCap, Nu: float, basis) -> None:
     if _ec2(basis):                                                    # a Eurocode 2 project
         from ..ec2_foundation import _cap_by_bending as ec2_bend
         return ec2_bend(cap, Nu, basis)
+    if _aci(basis):                                                    # an ACI 318 project
+        from ..aci_foundation import _cap_by_bending as aci_cap_by_bending
+        return aci_cap_by_bending(cap, Nu, basis)
     fcu, fy, c_ = basis.fcu, basis.fy, basis.cover_foundation
     phi = basis.pile_dia
     p_ = cap.pads[0]
@@ -985,7 +1015,7 @@ def _cap_by_bending(cap: PileCap, Nu: float, basis) -> None:
 
 
 def _link_name(basis) -> str:
-    return "Y10 (B500)" if _ec2(basis) else "R10"
+    return "Y10 (B500)" if _ec2(basis) else "Y10 (Grade 420)" if _aci(basis) else "R10"
 
 
 def pile_spec(basis) -> str:

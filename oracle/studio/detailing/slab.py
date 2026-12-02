@@ -32,7 +32,7 @@ from ..bs8110 import _interp, area, edge_coefficients, flexure, panel_case, vc_t
 from .. import loads as loads_mod
 from ..ga import seg_key
 from .bbs import write_csv
-from .rules import MAX_BAR, Register, lap, lapped_lengths, up25
+from .rules import MAX_BAR, Register, detailing_code, lap, lapped_lengths, up25
 from .sheet import A1, PAPER, Drawing, general_notes
 from .style import COLOUR, SIZE, UNIT_WEIGHT
 
@@ -382,6 +382,9 @@ def design_slabs(project, results: Optional[dict] = None, basis=None, analysis: 
         if code_of(basis) == "ec2":
             from ..ec2_slab import design_panel as design_ec2
             panels = [design_ec2(p, basis) for p in panels]
+        elif code_of(basis) == "aci318":
+            from ..aci_slab import design_panel as design_aci
+            panels = [design_aci(p, basis) for p in panels]
         else:
             panels = [design_panel(p, basis) for p in panels]
         if panels:
@@ -441,12 +444,16 @@ def detail_slabs(project, results: dict, basis, out_dir, designed: Optional[list
     floor = project.levels[designed[0][0]].ga.name if len(designed) == 1 else ""
     dwg = Drawing(f"{floor} slab reinforcement detail".strip().capitalize(), project.sheet.source.stem, number, info=getattr(project, "info", None),
                   scale=100, notes=general_notes(basis, [
-                      ("Slabs designed to Eurocode 2 (EN 1992-1-1, UK NA) with the moment coefficients UK practice uses "
-                       "(two-way and one-way, as BS 8110 Tables 3.14 and 3.12), with each "
-                       if _ec2_basis(basis) else
-                       "Slabs designed to BS 8110-1 Table 3.14 (two-way restrained panels) and Table 3.12 (one-way), with each ") +
-                      "panel's imposed load from its use (BS 6399-1 Table 1). Where neighbouring loads differ by more than 2:1, "
-                      "or Qk > 1.25Gk, the panel is designed from the STAAD plate analysis under pattern loading.",
+                      ("Slabs designed to ACI 318-19 (SI): two-way panels from the STAAD plate analysis under pattern "
+                       "loading (cl 8.2.1), one-way panels by the approximate moments of cl 6.5, with each panel's imposed "
+                       "load from its use (BS 6399-1 Table 1, to be confirmed against ASCE 7)."
+                       if _aci_basis(basis) else
+                       ("Slabs designed to Eurocode 2 (EN 1992-1-1, UK NA) with the moment coefficients UK practice uses "
+                        "(two-way and one-way, as BS 8110 Tables 3.14 and 3.12), with each "
+                        if _ec2_basis(basis) else
+                        "Slabs designed to BS 8110-1 Table 3.14 (two-way restrained panels) and Table 3.12 (one-way), with each ") +
+                       "panel's imposed load from its use (BS 6399-1 Table 1). Where neighbouring loads differ by more than 2:1, "
+                       "or Qk > 1.25Gk, the panel is designed from the STAAD plate analysis under pattern loading."),
                       "Red: bottom bars (B1 outer, B2 inner). Green: top bars (T1 outer, T2 inner).",
                       "Each set of bars is drawn once. Its span line shows the width the bars are spread over (arrows at the "
                       "first and last bar, the first 50 mm from the beam face) and leads to its label: number, size, mark, "
@@ -554,6 +561,11 @@ def _formulae(dwg, basis) -> None:
 def _ec2_basis(basis) -> bool:
     from ..codes import code_of
     return code_of(basis) == "ec2"
+
+
+def _aci_basis(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "aci318"
 
 
 def _typical_h(designed) -> int:
@@ -1470,7 +1482,8 @@ def _schedule(dwg, level_name: str, panels: list) -> None:
         rows.append((p.id, short_use, f"{p.qk:g}",
                      f"{p.lx / 1000:.2f} x {p.ly / 1000:.2f}", p.h, "1-WAY" if p.one_way else p.case, f"{p.n:.1f}",
                      f"{p.moments['sx_pos']:.1f} / {p.moments['sy_pos']:.1f}",
-                     "STAAD PLATES" if p.method == "plates" else "TABLE 3.12" if p.one_way else "TABLE 3.14",
+                     "STAAD PLATES" if p.method == "plates" else ("ACI 6.5" if p.one_way else "COEFFICIENTS")
+                     if detailing_code() == "aci318" else "TABLE 3.12" if p.one_way else "TABLE 3.14",
                      f"Y{b1[0]}-{b1[1]}", f"Y{b2[0]}-{b2[1]}",
                      f"{p.deflection[0]:.1f}  ({p.deflection[1]:.1f})", "OK" if p.ok else "FAIL"))
     s = dwg.scale

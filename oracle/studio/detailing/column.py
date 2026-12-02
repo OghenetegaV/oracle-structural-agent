@@ -85,6 +85,11 @@ def _ec2(basis) -> bool:
     return code_of(basis) == "ec2"
 
 
+def _aci(basis) -> bool:
+    from ..codes import code_of
+    return code_of(basis) == "aci318"
+
+
 def _beam_depth(level_result: dict, ref: str) -> float:
     return max((b["section"][1] for b in level_result["beams"] if ref in (b["from"], b["to"])), default=450)
 
@@ -143,10 +148,12 @@ def detail_columns(project, results: dict, basis, out_dir, pads=None, number: st
     dwg = Drawing("Column details", project.sheet.source.stem, number, info=getattr(project, "info", None), scale=50,
                   notes=general_notes(basis, [
                       f"Column bars lap above a {KICKER} mm kicker at every floor; laps to "
-                      + ("EN 1992-1-1 cl 8.7 " if _ec2(basis) else "BS 8110 Table 3.27 ") +
+                      + ("EN 1992-1-1 cl 8.7 " if _ec2(basis) else "ACI 318-19 cl 25.5 " if _aci(basis)
+                         else "BS 8110 Table 3.27 ") +
                       "(compression). The bars of the storey below are cranked at the lap.",
                       "Links: closed links, with single-leg ties to the middle bars where a bar is more than 150 mm from "
-                      "a restrained bar (" + ("EN 1992-1-1 cl 9.5.3(6)" if _ec2(basis) else "cl 3.12.7.2")
+                      "a restrained bar (" + ("EN 1992-1-1 cl 9.5.3(6)" if _ec2(basis) else "ACI 318-19 cl 25.7.2.3"
+                                             if _aci(basis) else "cl 3.12.7.2")
                       + "); continued through the beam-column joints; first link 50 mm above "
                       "the kicker.",
                       f"Column starters stand on the footing mat with a {STARTER_FOOT} mm foot and lap the ground "
@@ -155,6 +162,9 @@ def detail_columns(project, results: dict, basis, out_dir, pads=None, number: st
                       ("Bar labels: number, T (high yield, B500: links too), size, mark, e.g. 6T1605 = 6 T16 bars, "
                        "mark 05. Link zones: 17T10-01-175 = 17 T10 links, mark 01, at 175. Marks start at 01 in "
                        if _ec2(basis) else
+                       "Bar labels: number, T (high yield, Grade 420: ties too), size, mark, e.g. 6T1605 = 6 T16 bars, "
+                       "mark 05. Link zones: 17T10-01-175 = 17 T10 ties, mark 01, at 175. Marks start at 01 in "
+                       if _aci(basis) else
                        "Bar labels: number, T (high yield) or R (mild steel), size, mark, e.g. 6T1605 = 6 T16 bars, "
                        "mark 05. Link zones: 17R10-01-175 = 17 R10 links, mark 01, at 175. Marks start at 01 in ")
                       + "each column type.",
