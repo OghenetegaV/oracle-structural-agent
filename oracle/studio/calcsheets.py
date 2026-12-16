@@ -836,7 +836,7 @@ def render(cs: dict, path: Path, progress: Optional[Callable] = None) -> Path:
         for label, val in (("Client", info.get("client")), ("Job number", info.get("project_code")),
                            ("Design code", CODE_TEXT[cs.get("code", "bs8110")][1]),
                            ("Loading", CODE_TEXT[cs.get("code", "bs8110")][2]),
-                           ("Analysis", "STAAD.Pro (three-dimensional frame with slab plates)"),
+                           ("Analysis", cs.get("analysis") or "STAAD.Pro (three-dimensional frame with slab plates)"),
                            ("Structure", _summary(cs)),
                            ("Calculations by", " ".join(x for x in (info.get("drawn_by"), info.get("drawn_date")) if x)),
                            ("Checked by", " ".join(x for x in (info.get("checked_by"), info.get("checked_date")) if x)),
@@ -953,9 +953,44 @@ def _summary(cs: dict) -> str:
     return f"{c.get('beams', 0)} beams and {c.get('columns', 0)} columns designed"
 
 
+PRELIMINARY = ("PRELIMINARY: analysed by Oracle's own frame analysis (PyNite), not STAAD.Pro. Verify the analysis in "
+               "STAAD.Pro before these calculations are relied on.")
+
+
+def _own_analysis(cs: dict, results: dict) -> dict:
+    """Where Oracle's own frame analysis ran (no STAAD.Pro on this computer), the set says so: its words about STAAD
+    name the analysis that ran, the STAAD input appendix (a model nobody ran in STAAD) is left out, and every sheet
+    is marked preliminary."""
+    from .frame import ENGINE
+    if results.get("analysis_engine") != ENGINE:
+        return cs
+    words = (("analysed in three dimensions in STAAD.Pro", "analysed in three dimensions by Oracle's own frame analysis "
+              "(PyNite; the model STAAD.Pro would be given)"), ("The STAAD.Pro model", "The analysis model"),
+             ("STAAD.Pro plate moments", "plate moments"), ("STAAD.Pro (three-dimensional frame with slab plates)",
+                                                             ENGINE + " (three-dimensional frame with slab plates): preliminary"))
+
+    def fix(v):
+        if isinstance(v, str):
+            for a, b in words:
+                v = v.replace(a, b)
+            return v
+        if isinstance(v, tuple):
+            return tuple(fix(x) for x in v)
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        return v
+    sections = [fix(s) for s in cs["sections"] if not str(s[0]).startswith("Appendix A")]
+    if sections:
+        title, part, rows = sections[0]
+        sections[0] = (title, part, [("note", PRELIMINARY)] + list(rows))
+    status = PRELIMINARY if not cs.get("status") else cs["status"] + "  " + PRELIMINARY
+    return {**cs, "sections": sections, "status": status,
+            "analysis": ENGINE + " (three-dimensional frame with slab plates): preliminary"}
+
+
 def make(project, results: dict, basis, path: Path, stale: Optional[str] = None, progress: Optional[Callable] = None) -> dict:
     """Build and render the set. Returns {"path", "sheets", "status"}."""
-    cs = build(project, results, basis, stale)
+    cs = _own_analysis(build(project, results, basis, stale), results)
     render(cs, path, progress)
     n = _count_pages(path)
     return {"path": path, "sheets": n, "status": cs["status"], "failed": len(cs["failed"])}

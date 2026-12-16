@@ -1,0 +1,29 @@
+# Render blueprint for the hosted Oracle (Dashboard → New → Blueprint → this repository).
+# The secret values are asked for when the blueprint is first applied; they are never stored in the repository.
+services:
+  - type: web
+    name: oracle-agent
+    runtime: docker
+    plan: starter            # 512 MB: one design at a time. "standard" (2 GB) for several visitors at once.
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    autoDeploy: false        # deploy by hand from the dashboard, so a push never changes the demo mid-judging
+    disk:
+      name: oracle-data
+      mountPath: /data
+      sizeGB: 2
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false          # your key: set it in the dashboard, with a monthly spend limit in the Anthropic Console
+      - key: ORACLE_ACCESS_CODE
+        sync: false          # the code you give the judges
+      - key: ORACLE_SECRET
+        generateValue: true
+      - key: ORACLE_RUN_CAP_USD
+        value: "8"
+      - key: ORACLE_KEEP_DAYS
+        value: "7"
+      - key: ORACLE_WORK_DIR
+        value: /data/workspaces

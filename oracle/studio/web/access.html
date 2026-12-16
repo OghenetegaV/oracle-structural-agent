@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2256d6">
+<title>Oracle Studio</title>
+<link rel="icon" type="image/png" href="/web/img/icon-64.png">
+<link rel="stylesheet" href="/web/style.css">
+<script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("oracle-theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+<style>
+  body { overflow: auto; }
+  .access { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
+  .access .card { width: min(400px, 100%); padding: 28px 24px; display: grid; gap: 12px; text-align: center; justify-items: center; }
+  .access h1 { margin: 4px 0 0; font-size: 22px; }
+  .access p { margin: 0; }
+  .access form { width: 100%; display: grid; gap: 10px; margin-top: 6px; }
+  .access input { width: 100%; padding: 11px 12px; font-size: 16px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--panel); color: var(--ink); }
+  .access .err { color: var(--err); font-size: 13px; min-height: 18px; }
+</style>
+</head>
+<body>
+<div class="access">
+  <div class="card">
+    <img src="/web/img/icon-64.png" width="56" height="56" alt="">
+    <h1>Oracle <b>Studio</b></h1>
+    <p class="muted">Structural design, from the architect's plans to a checked design, detail drawings and calculations, with an AI agent that can take the whole project.</p>
+    <form id="f">
+      <input id="code" type="password" autocomplete="current-password" placeholder="Access code" aria-label="Access code" required>
+      <button class="btn primary wide" type="submit">Enter</button>
+      <div class="err" id="err" role="alert"></div>
+    </form>
+    <p class="muted small">Ask the Oracle team for a code.</p>
+  </div>
+</div>
+<script>
+  document.getElementById("f").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var err = document.getElementById("err"); err.textContent = "";
+    var r = await fetch("/api/access", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ code: document.getElementById("code").value }) });
+    if (r.ok) location.reload(); else err.textContent = (await r.json()).detail || "That code is not right.";
+  });
+</script>
+</body>
+</html>

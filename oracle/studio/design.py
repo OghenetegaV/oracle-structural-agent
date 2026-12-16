@@ -26,6 +26,7 @@ Status:
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -51,14 +52,14 @@ def design_beam(*a, **k):
 
 def design_column(*a, **k):
     return _engine(a[6] if len(a) > 6 else k["m"]).design_column(*a, **k)
-from .staad import DesignBasis, ModelError, StaadError, build_model, parse_anl, run_engine, write_std
+from .staad import DesignBasis, ModelError, StaadError, build_model, find_engine, parse_anl, run_engine, write_std
 
 FORMAT = "oracle-studio-design/1"
 
 
 def work_dir(project) -> Path:
-    from .project import PROJECT_DIR
-    d = PROJECT_DIR / "staad" / project.sheet.source.stem
+    from .project import home_of
+    d = home_of(project) / "staad" / project.sheet.source.stem
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -77,8 +78,8 @@ def to_json(obj, indent: int = 1) -> str:
 
 
 def results_path(project) -> Path:
-    from .project import PROJECT_DIR
-    return PROJECT_DIR / (project.sheet.source.stem + ".design.json")
+    from .project import home_of
+    return home_of(project) / (project.sheet.source.stem + ".design.json")
 
 
 def load_results(project) -> Optional[dict]:
@@ -242,16 +243,62 @@ def prepare(project, basis: DesignBasis) -> tuple:
                           "models open in STAAD.Pro and try again.")
 
 
+def analysis_choice() -> str:
+    """ORACLE_ANALYSIS: "auto" (STAAD.Pro where installed, else a saved STAAD report of the same model, else Oracle's
+    own frame analysis), "staad" (STAAD only) or "frame" (Oracle's own, even where STAAD is installed)."""
+    v = os.environ.get("ORACLE_ANALYSIS", "auto").strip().lower()
+    return v if v in ("auto", "staad", "frame") else "auto"
+
+
+def saved_report(project, basis: DesignBasis) -> Optional[str]:
+    """STAAD's report of a model identical to the one this design would analyse, if one was kept beside its .std."""
+    try:
+        text = write_std(build_model(project, basis), basis, project.sheet.source.stem)
+    except ModelError:
+        return None
+    base = project.sheet.source.stem.replace(" ", "_")
+    folder = work_dir(project)
+    for std in sorted(folder.glob(base + "*.std")):
+        anl = next((p for p in (std.with_suffix(".ANL"), std.with_suffix(".anl")) if p.exists()), None)
+        try:
+            if anl is not None and std.read_text(encoding="ascii", errors="replace") == text \
+                    and anl.stat().st_mtime >= std.stat().st_mtime - 1:
+                report = anl.read_text(encoding="latin-1", errors="replace")
+                if "END OF THE STAAD.Pro RUN" in report:
+                    return report
+        except OSError:
+            continue
+    return None
+
+
 def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_text: Optional[str] = None) -> dict:
     """Analyse in STAAD and design. `anl_text` lets tests supply a report instead of running STAAD."""
     say = progress or (lambda *a: None)
-    say("Building the STAAD model", "")
+    say("Building the analysis model", "")
+    saved = None if anl_text is not None else saved_report(project, basis)
     model, std = prepare(project, basis)
+    engine = "STAAD.Pro (report supplied)" if anl_text is not None else "STAAD.Pro"
+    choice = analysis_choice()
+    results = None
     if anl_text is None:
-        say("STAAD.Pro is analysing the frame", f"{len(model['members'])} members, {len(model['nodes'])} joints")
-        anl_text = run_engine(std, progress=lambda s: say("STAAD.Pro is analysing the frame", f"{s} s"))
-    say("Reading STAAD's results", "member forces and support reactions")
-    results = parse_anl(anl_text)
+        if choice != "frame" and find_engine():
+            say("STAAD.Pro is analysing the frame", f"{len(model['members'])} members, {len(model['nodes'])} joints")
+            anl_text = run_engine(std, progress=lambda s: say("STAAD.Pro is analysing the frame", f"{s} s"))
+        elif choice != "frame" and saved is not None:
+            # no STAAD here, but STAAD has analysed exactly this model before: its report stands
+            anl_text, engine = saved, "STAAD.Pro (saved report of this exact model)"
+        elif choice == "staad":
+            raise StaadError("STAAD.Pro was not found, and ORACLE_ANALYSIS asks for it.")
+        else:
+            from . import frame
+            try:
+                results = frame.analyse(model, basis, progress=say)
+            except frame.FrameError as exc:
+                raise ModelError(str(exc)) from exc
+            engine = frame.ENGINE
+    if results is None:
+        say("Reading STAAD's results", "member forces and support reactions")
+        results = parse_anl(anl_text)
     if results["errors"]:
         raise StaadError("STAAD reported errors: " + " | ".join(results["errors"][:3]))
     short = codes.info(codes.code_of(basis))["short"]
@@ -260,7 +307,30 @@ def run(project, basis: DesignBasis, progress: Optional[Callable] = None, anl_te
     say("Designing the slabs, footings and stairs", short)
     out["elements"] = design_elements(project, basis, out)
     out["std"] = str(std)
+    out["analysis_engine"] = engine
     results_path(project).write_text(to_json(out), encoding="utf-8")
+    return out
+
+
+def run_until_settled(project, progress: Optional[Callable] = None, rounds_max: int = 6) -> dict:
+    """Analyse and design, then put the sizes the design needs into the GA and run again, until nothing changes (at
+    most six rounds). The Design step's "Run" and the agent's run_design both come here."""
+    say = progress or (lambda *a: None)
+    out, changes, rounds = None, [], 0
+    for rounds in range(1, rounds_max + 1):
+        tag = f" (round {rounds})" if rounds > 1 else ""
+        basis = DesignBasis.from_dict(project.basis)
+        out = run(project, basis, progress=lambda st, d="": say(st + tag, d))
+        say("Updating the GA" + tag, "the sizes the design needs")
+        project.checkpoint()
+        changed = update_ga(project, out, basis)
+        if not changed:
+            project.history.pop()                       # nothing to undo
+            break
+        changes += changed
+        project.save()
+    out["rounds"] = rounds
+    out["ga_changes"] = changes
     return out
 
 

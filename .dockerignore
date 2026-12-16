@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+**/__pycache__
+*.pyc
+projects/
+workspaces/
+input_dwgs/
+output_*/
+logs/
+demo/
+packaging/
+sample_details_dwg/
+tests/
+docs/

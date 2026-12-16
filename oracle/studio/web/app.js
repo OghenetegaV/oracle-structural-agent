@@ -92,6 +92,7 @@ function updateSteps() {
 }
 
 function setStep(step) {
+  if (window.hideFull) hideFull();                          // a full-screen view belongs to its own step
   S.step = step;
   if (location.hash !== "#" + step) history.replaceState(null, "", "#" + step);
   $$(".screen").forEach((s) => s.classList.toggle("active", s.id === `screen-${step}`));
@@ -149,10 +150,30 @@ async function restartStudio() {
 }
 
 function renderHome() {
-  $("#connectCard").hidden = !S.status || S.status.ai;
+  const hosted = !!(S.status && S.status.hosted);
+  $("#connectCard").hidden = !S.status || S.status.ai || hosted;    // online, the key is the server's
+  $("#fileInput").accept = hosted ? ".dxf" : ".dwg,.dxf";
+  $("#dropzone strong").textContent = hosted ? "Drop a .dxf here" : "Drop a .dwg or .dxf here";
+  const samples = (S.status && S.status.samples) || [];
+  let box = $("#sampleList");
+  if (samples.length && !box) {
+    box = document.createElement("div");
+    box.className = "recent samples";
+    box.innerHTML = `<h2>Try a sample</h2><div id="sampleList" class="recent-list"></div>`;
+    $(".recent").before(box);
+    box = $("#sampleList");
+  }
+  if (box) box.innerHTML = samples.map((d, k) => `
+      <button class="recent-item" data-s="${k}">
+        <span class="ic">DXF</span>
+        <span style="min-width:0"><div class="nm">${esc(d.name)}</div><div class="meta">Sample drawing</div></span>
+        <span class="go">Open →</span>
+      </button>`).join("");
+  if (box) $$("[data-s]", box).forEach((b) => b.onclick = () => openDrawing(samples[+b.dataset.s].name));
   const list = $("#recentList");
   const ds = (S.status && S.status.drawings) || [];
-  if (!ds.length) { list.innerHTML = `<p class="muted">No drawings yet. Drop one above; it is kept in <code>input_dwgs/uploads</code>.</p>`; return; }
+  if (!ds.length) { list.innerHTML = hosted ? `<p class="muted">No drawings yet. Drop a DXF above, or open a sample. Your drawings are kept for ${S.status.keep_days || 7} days after your last visit.</p>`
+                                            : `<p class="muted">No drawings yet. Drop one above; it is kept in <code>input_dwgs/uploads</code>.</p>`; return; }
   list.innerHTML = ds.map((d, k) => `
     <div class="recent-row" data-k="${k}">
       <button class="recent-item" data-k="${k}">
@@ -203,7 +224,8 @@ async function openDrawing(path) {
 }
 
 async function uploadFile(file) {
-  if (!/\.(dwg|dxf)$/i.test(file.name)) { toast("Choose a .dwg or .dxf file.", true); return; }
+  const hosted = !!(S.status && S.status.hosted);
+  if (!(hosted ? /\.dxf$/i : /\.(dwg|dxf)$/i).test(file.name)) { toast(hosted ? "Online, Studio opens DXF files: save the drawing as DXF first." : "Choose a .dwg or .dxf file.", true); return; }
   try {
     showBusy("Uploading " + file.name, `${(file.size / 1e6).toFixed(1)} MB`);
     const summary = await runJob(api("POST", `/api/upload?name=${encodeURIComponent(file.name)}`, undefined, file));
@@ -216,6 +238,7 @@ async function afterOpen() {
   setSnap(await api("GET", "/api/project"));
   await refreshStatus();
   setStep(S.snap.has_ga ? "ga" : "plans");
+  if (window.agentRefresh) window.agentRefresh();          // the agent panel shows this project's run, if any
   if (!S.snap.design_code) await askDesignCode();          // a new project: the code first
   if (S.snap.ga_detected) askExistingGA();
 }
@@ -1274,9 +1297,12 @@ function renderChat(thinking) {
   if (S.snap && S.snap.has_ga) chips.push("Why did you place the columns this way?");
   $("#chips").innerHTML = S.job ? "" : chips.slice(0, 4).map((c) => `<button class="chip">${esc(c)}</button>`).join("");
   $$("#chips .chip").forEach((c) => c.onclick = () => { $("#chatInput").value = c.textContent; $("#chatInput").focus(); });
-  const busy = !!S.job;
+  const agent = !!(window.agentBusy && window.agentBusy());          // the Oracle Agent is working on the project
+  const busy = !!S.job || agent;
   $("#sendBtn").disabled = busy || !(S.status && S.status.ai);
   $("#chatInput").disabled = busy;
+  $("#chatInput").placeholder = agent ? "The Oracle Agent is working on this project: chat is paused until it finishes."
+                                      : "Ask Claude to change the GA, e.g. “remove the columns in the courtyard veranda”";
 }
 
 const fmtTime = (s) => { s = Math.round(s || 0); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
@@ -1617,6 +1643,9 @@ function bind() {
   };
   $$("#toolbar [data-tool]").forEach((b) => b.onclick = () => setTool(b.dataset.tool));
   $("#toolbar [data-action=fit]").onclick = () => { fitView(); applyView(); };
+  $("#toolbar [data-action=full]").onclick = () => toggleFull("#canvasWrap");
+  $("#m3dFull").onclick = () => toggleFull("#m3dWrap");
+  $("#sheetFull").onclick = () => toggleFull("#screen-plans .sheet-wrap");
   $("#osnapBtn").onclick = () => setOsnap(!S.osnap);
   setOsnap(S.osnap);
   $$("#sideTabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));

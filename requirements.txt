@@ -17,3 +17,6 @@ pywin32>=306; sys_platform == "win32"
 fastapi>=0.110
 uvicorn>=0.29
 pillow>=10.0
+
+# Oracle's own frame analysis (when STAAD.Pro is not installed)
+PyNiteFEA>=3.2

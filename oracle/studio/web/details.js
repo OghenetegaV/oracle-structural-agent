@@ -126,6 +126,8 @@ function drawDrawings() {
           <span class="dt-pager"><button class="btn small" id="dtPrev" ${DT.sheet <= 1 ? "disabled" : ""}>‹</button>
             <span>Sheet ${DT.sheet} of ${d.sheets}</span>
             <button class="btn small" id="dtNext" ${DT.sheet >= d.sheets ? "disabled" : ""}>›</button></span>
+          <span class="dt-hint muted small">Turn the phone sideways, or double-tap to zoom</span>
+          <button class="btn small" id="dtFull" title="Full screen: the sheet only (Esc to come back); double-tap to zoom">Full screen</button>
           <a class="btn small" id="dtOpen" target="_blank" href="/api/details/sheet/${d.key}/${DT.sheet}">Open full size</a>
           <button class="btn small" id="dtPrint" title="Plot this drawing to PDF (A3) and print it">Print</button>
           <button class="btn small" id="dtPdf" title="Plot this drawing to PDF (A3) and open it">PDF</button>
@@ -144,6 +146,9 @@ function drawDrawings() {
       </aside></div></div>`;
   el.innerHTML = h;
   bindDrawings();
+  $("#dtFull").onclick = () => toggleFull("#screen-details .dt-viewer");
+  $("#dtSheet").ondblclick = () => $("#dtSheet").classList.toggle("zoom");
+  if (window.fullAgain) fullAgain();                        // a new sheet keeps full screen
   const img = $("#dtImg");
   img.onload = () => { img.hidden = false; const l = $("#dtSheet .dt-loading"); if (l) l.remove(); };
   img.onerror = () => { const l = $("#dtSheet .dt-loading"); if (l) l.innerHTML = "<span>This sheet could not be drawn. Download the DXF to see it.</span>"; };

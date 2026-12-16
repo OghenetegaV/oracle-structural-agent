@@ -121,20 +121,24 @@ function statusChip(ok, ratio) {
 function drawDesignMain(progress) {
   const st = D.state, r = st.results, staad = st.staad;
   const el = $("#screen-design .design-main");
-  const engine = staad.engine ? `<span class="count ok">STAAD.Pro found</span>` : `<span class="count err">STAAD.Pro not found</span>`;
+  const own = !!staad.own, canRun = staad.can_run !== undefined ? staad.can_run : !!staad.engine;
+  const engine = staad.engine ? `<span class="count ok">STAAD.Pro found</span>`
+               : own ? `<span class="count warn" title="Agrees closely with STAAD on loads and beam moments; verify the model in STAAD.Pro before relying on the design">Oracle's own analysis: preliminary</span>`
+               : `<span class="count err">STAAD.Pro not found</span>`;
+  const analyser = own ? "Oracle analyses the whole frame with its own frame analysis" : "STAAD.Pro analyses the whole frame";
   let h = `<div class="design-head">
       <div><h1>Analysis and design</h1>
-        <p class="muted">STAAD.Pro analyses the whole frame; Oracle designs every beam, column, slab, footing and stair to ${esc(codeShort())} from its results. ${engine}</p></div>
+        <p class="muted">${analyser}; Oracle designs every beam, column, slab, footing and stair to ${esc(codeShort())} from its results. ${engine}</p></div>
       <div class="design-actions">
         <span class="small muted">After every design the GA takes the sizes it needs (standard sections), and Oracle analyses again until nothing changes.</span>
         <div class="row-btns">
-          <button class="btn primary" id="dRun" ${staad.engine && !D.running ? "" : "disabled"}>${r ? "Re-run analysis and design" : "Analyse in STAAD and design"}</button>
-          <button class="btn" id="dOpen" ${staad.gui ? "" : "disabled"} title="Opens the model in the STAAD.Pro program, to inspect it there">Open in STAAD.Pro</button>
+          <button class="btn primary" id="dRun" ${canRun && !D.running ? "" : "disabled"}>${r ? "Re-run analysis and design" : own ? "Analyse and design" : "Analyse in STAAD and design"}</button>
+          ${staad.gui ? `<button class="btn" id="dOpen" title="Opens the model in the STAAD.Pro program, to inspect it there">Open in STAAD.Pro</button>` : ""}
           <a class="btn" href="/api/design/std" title="Download the STAAD input file">Download .std</a>
         </div></div></div>`;
   if (progress) h += runChecklist(progress, D.resize);
   if (!r) {
-    h += `<div class="card d-empty"><h2>Not analysed yet</h2><p class="muted">Check the design basis on the left, then press <b>Analyse in STAAD and design</b>. Oracle writes the STAAD model from the GA (columns fixed at foundation level, slab loads to the beams, walls above on the beams under them, the roof), runs STAAD's engine, and designs every member. It takes seconds.</p></div>`;
+    h += `<div class="card d-empty"><h2>Not analysed yet</h2><p class="muted">Check the design basis, then press <b>${own ? "Analyse and design" : "Analyse in STAAD and design"}</b>. Oracle writes the STAAD model from the GA (columns fixed at foundation level, slab loads to the beams, walls above on the beams under them, the roof), ${own ? "analyses it with its own frame analysis (preliminary: run the .std in STAAD.Pro to verify)" : "runs STAAD's engine"}, and designs every member. It takes seconds.</p></div>`;
     el.innerHTML = h;
     bindDesignButtons();
     return;

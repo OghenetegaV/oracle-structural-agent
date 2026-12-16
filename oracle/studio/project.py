@@ -42,6 +42,11 @@ from .raster import render_plan
 from .sheet import PlanView, Sheet, open_sheet
 
 PROJECT_DIR = Path(__file__).resolve().parents[2] / "projects"
+
+
+def home_of(project) -> Path:
+    """The folder a project's files live in: projects/ on the desktop, the visitor's own folder on the hosted Studio."""
+    return getattr(project, "_home", None) or PROJECT_DIR
 FORMAT = "oracle-studio/1"
 
 _ORDINALS = ["Ground", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"]
@@ -110,8 +115,9 @@ class Level:
 
 
 class Project:
-    def __init__(self, sheet: Sheet):
+    def __init__(self, sheet: Sheet, home: Optional[Path] = None):
         self.sheet = sheet
+        self._home: Optional[Path] = Path(home) if home else None   # None: projects/ (PROJECT_DIR), read when used
         self.grid: Optional[Grid] = None
         self.grid_plan_id: Optional[str] = None
         self.shifts: dict = {}           # plan id -> (dx, dy) plan-local -> building grid
@@ -134,6 +140,11 @@ class Project:
         self.updated = _now()
         self._facts: dict = {}
         self.setup()
+
+    @property
+    def home(self) -> Path:
+        """The folder the project's files live in: projects/ on the desktop, the visitor's own when hosted."""
+        return self._home or PROJECT_DIR
 
     # --- set-up ----------------------------------------------------------------------------------------------
 
@@ -606,7 +617,7 @@ class Project:
     # --- persistence -------------------------------------------------------------------------------------------
 
     def default_path(self) -> Path:
-        return PROJECT_DIR / (self.sheet.source.stem + ".studio.json")
+        return self.home / (self.sheet.source.stem + ".studio.json")
 
     def save(self, path: Optional[Path] = None) -> Path:
         path = Path(path or self.default_path())
@@ -624,9 +635,9 @@ class Project:
         return path
 
     @classmethod
-    def open(cls, drawing, *, restore: bool = True) -> "Project":
+    def open(cls, drawing, *, restore: bool = True, home: Optional[Path] = None) -> "Project":
         """Open a drawing; if a saved Studio project for it exists, restore the plan choice and the GA."""
-        project = cls(open_sheet(drawing))
+        project = cls(open_sheet(drawing), home=home)
         saved = project.default_path()
         if restore and saved.exists():
             try:

@@ -57,8 +57,8 @@ class DetailError(Exception):
 
 
 def details_dir(project) -> Path:
-    from ..project import PROJECT_DIR
-    return PROJECT_DIR / "details" / project.sheet.source.stem
+    from ..project import home_of
+    return home_of(project) / "details" / project.sheet.source.stem
 
 
 def stale(project, results: Optional[dict]) -> Optional[str]:

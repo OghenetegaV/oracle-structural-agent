@@ -33,24 +33,26 @@ import sys
 import threading
 import time
 import traceback
+import contextvars
 import uuid
 from glob import escape as glob_escape
 from pathlib import Path
 from typing import Optional
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import ai, design as design_mod, loads as loads_mod
 from .detailing import run as details_mod
 from .export import export_dxf
-from .project import PROJECT_DIR, Project
+from .project import PROJECT_DIR, Project, home_of
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = Path(__file__).resolve().parent / "web"
 INPUT_DIR = ROOT / "input_dwgs"
 UPLOAD_DIR = INPUT_DIR / "uploads"
+MAX_UPLOAD_MB = 40
 
 
 def code_build() -> str:
@@ -73,6 +75,9 @@ class State:
         self.project: Optional[Project] = None
         self.lock = threading.RLock()
         self.jobs: dict = {}
+        self.home: Optional[Path] = None        # the projects folder: projects/ on the desktop, the visitor's own when hosted
+        self.uploads: Optional[Path] = None     # where uploads go: input_dwgs/uploads on the desktop
+        self.agent = None                       # the agent run (oracle.studio.agent.AgentRun), if one was started
 
     def require(self) -> Project:
         if self.project is None:
@@ -101,10 +106,30 @@ def check_size(key: str, b: int, h: int) -> None:
         raise ValueError("Sizes must be between 100 and 3000 mm.")
 
 
-def create_app(state: Optional[State] = None) -> FastAPI:
+def create_app(state: Optional[State] = None, hosted: bool = False) -> FastAPI:
+    """Studio's app. On the desktop one State serves the one engineer; hosted (on the internet), every visitor has
+    their own State and folder (oracle.studio.hosting), and the endpoints that only make sense on the engineer's own
+    PC are refused."""
+    sessions = None
+    if hosted:
+        from . import hosting
+        sessions = hosting.Sessions(State)
+        state = hosting.StateProxy(sessions)
     state = state or State()
     app = FastAPI(title="Oracle Studio")
     app.state.studio = state
+    app.state.hosted = hosted
+    app.state.sessions = sessions
+
+    def home() -> Path:
+        return state.home or PROJECT_DIR
+
+    def uploads() -> Path:
+        return state.uploads or UPLOAD_DIR
+
+    def desktop_only() -> None:
+        if hosted:
+            raise HTTPException(403, "Not available on the web version of Oracle.")
 
     # --- jobs ------------------------------------------------------------------------------------------------
 
@@ -128,7 +153,8 @@ def create_app(state: Optional[State] = None) -> FastAPI:
                 job["state"], job["error"] = "error", f"Something went wrong: {exc}"
             job["elapsed"] = round(time.time() - job["started"], 1)
 
-        threading.Thread(target=run, daemon=True).start()
+        ctx = contextvars.copy_context()             # the job sees the same visitor's State as the request
+        threading.Thread(target=ctx.run, args=(run,), daemon=True).start()
         return {"job": job["id"]}
 
     @app.get("/api/job/{job_id}")
@@ -145,18 +171,27 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     @app.get("/api/status")
     def status():
         drawings = []
-        for folder in (INPUT_DIR, UPLOAD_DIR):
+        folders = (uploads(),) if hosted else (INPUT_DIR, UPLOAD_DIR)
+        for folder in folders:
             if folder.exists():
                 for f in sorted(folder.iterdir()):
-                    if f.suffix.lower() in (".dwg", ".dxf") and f.is_file():
-                        saved = PROJECT_DIR / (f.stem + ".studio.json")
-                        drawings.append({"name": f.name, "path": str(f), "size_mb": round(f.stat().st_size / 1e6, 1),
-                                         "has_project": saved.exists(),
+                    if f.suffix.lower() in ((".dxf",) if hosted else (".dwg", ".dxf")) and f.is_file():
+                        saved = home() / (f.stem + ".studio.json")
+                        drawings.append({"name": f.name, "path": f.name if hosted else str(f),
+                                         "size_mb": round(f.stat().st_size / 1e6, 1), "has_project": saved.exists(),
                                          "modified": saved.stat().st_mtime if saved.exists() else f.stat().st_mtime})
         drawings.sort(key=lambda d: (not d["has_project"], -d["modified"]))
         p = state.project
-        return {"ai": ai.available(), "model": ai.MODEL, "drawings": drawings,
-                "open": p.summary_dict() if p is not None else None, "build": BUILD, "current": code_build()}
+        out = {"ai": ai.available(), "model": ai.MODEL, "drawings": drawings,
+               "open": p.summary_dict() if p is not None else None, "build": BUILD, "current": code_build(),
+               "hosted": hosted}
+        if hosted:
+            from .hosting import keep_days, samples
+            out["samples"] = [{"name": f.name, "size_mb": round(f.stat().st_size / 1e6, 1)} for f in samples()]
+            out["keep_days"] = keep_days()
+            if p is not None:
+                out["open"]["path"] = p.sheet.source.name
+        return out
 
     def _exit_soon() -> None:
         threading.Timer(0.4, lambda: os._exit(0)).start()
@@ -165,6 +200,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     def shutdown():
         """Stop this server (the launcher uses it to replace an out-of-date Studio). Local only: the server
         listens on 127.0.0.1."""
+        desktop_only()
         p = state.project
         if p is not None:
             p.save()
@@ -174,6 +210,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     @app.post("/api/restart")
     def restart():
         """Start a fresh Studio in a new window on the same port, then stop this one."""
+        desktop_only()
         p = state.project
         if p is not None:
             p.save()
@@ -186,6 +223,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
 
     @app.post("/api/key")
     def set_key(body: dict = Body(...)):
+        desktop_only()
         from .settings import KeyRejected, check_key, save_api_key
         key = (body.get("key") or "").strip()
         try:
@@ -198,7 +236,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     def open_path(path: Path, restore: bool = True) -> dict:
         def work(progress):
             progress("Reading the drawing", path.name + (" (DWG files are converted first)" if path.suffix.lower() == ".dwg" else ""))
-            project = Project.open(path, restore=restore)
+            project = Project.open(path, restore=restore, home=state.home)
             progress("Finding the plans and the grid")
             project.analysis()
             with state.lock:
@@ -209,6 +247,18 @@ def create_app(state: Optional[State] = None) -> FastAPI:
 
     @app.post("/api/open")
     def open_drawing(body: dict = Body(...)):
+        if hosted:
+            # a visitor opens their own uploads or one of the samples (copied into their folder first), by name
+            from .hosting import samples
+            name = Path(str(body.get("path") or body.get("sample") or "")).name
+            mine = uploads() / name
+            sample = next((f for f in samples() if f.name == name), None)
+            if not mine.is_file() and sample is not None:
+                mine.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(sample, mine)
+            if not mine.is_file() or mine.suffix.lower() != ".dxf":
+                raise HTTPException(400, "Choose one of your drawings or a sample.")
+            return open_path(mine, restore=body.get("restore", True))
         path = Path(body.get("path", ""))
         if not path.is_absolute():
             path = ROOT / path
@@ -219,19 +269,27 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     @app.post("/api/upload")
     async def upload(request: Request, name: str):
         safe = Path(name).name
+        if hosted and Path(safe).suffix.lower() != ".dxf":
+            raise HTTPException(400, "The web version opens DXF files. In AutoCAD, use Save As, choose DXF, then upload that.")
         if Path(safe).suffix.lower() not in (".dwg", ".dxf"):
             raise HTTPException(400, "Choose a .dwg or .dxf file.")
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        dest = UPLOAD_DIR / safe
-        dest.write_bytes(await request.body())
+        data = await request.body()
+        if hosted and len(data) > MAX_UPLOAD_MB * 1e6:
+            raise HTTPException(413, f"Drawings up to {MAX_UPLOAD_MB} MB can be uploaded.")
+        uploads().mkdir(parents=True, exist_ok=True)
+        dest = uploads() / safe
+        dest.write_bytes(data)
         return open_path(dest)
 
     @app.post("/api/project/delete")
     def delete_project(body: dict = Body(...)):
         """Delete a project: Studio's saved GA, design, STAAD files, detail drawings and exports for a drawing,
         and, with {"drawing": true}, the drawing file itself. Only drawings in input_dwgs are touched."""
-        path = Path(body.get("path", "")).resolve()
-        inside = [d.resolve() for d in (INPUT_DIR, UPLOAD_DIR) if d.exists()]
+        path = Path(body.get("path", ""))
+        if hosted:
+            path = uploads() / path.name
+        path = path.resolve()
+        inside = [d.resolve() for d in ((uploads(),) if hosted else (INPUT_DIR, UPLOAD_DIR)) if d.exists()]
         if path.suffix.lower() not in (".dwg", ".dxf") or path.parent not in inside:
             raise HTTPException(400, "That is not a drawing in Oracle's input_dwgs folder.")
         stem = path.stem
@@ -240,15 +298,15 @@ def create_app(state: Optional[State] = None) -> FastAPI:
             if p is not None and p.sheet.source.resolve() == path:
                 state.project = None                        # it is open: close it without saving it again
             gone = []
-            for f in (PROJECT_DIR / f"{stem}.studio.json", PROJECT_DIR / f"{stem}.design.json"):
+            for f in (home() / f"{stem}.studio.json", home() / f"{stem}.design.json", home() / f"{stem}.agent.json"):
                 if f.exists():
                     f.unlink()
                     gone.append(f.name)
-            for d in (PROJECT_DIR / "staad" / stem, PROJECT_DIR / "details" / stem):
+            for d in (home() / "staad" / stem, home() / "details" / stem):
                 if d.is_dir():
                     shutil.rmtree(d, ignore_errors=True)
                     gone.append(d.name + "/")
-            exports = PROJECT_DIR / "exports"
+            exports = home() / "exports"
             if exports.is_dir():
                 for f in exports.glob(f"{glob_escape(stem)} - *"):
                     if f.is_file():
@@ -549,8 +607,13 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     def design_state():
         from .staad import find_engine, find_gui
         p = state.require()
+        choice = design_mod.analysis_choice()
+        engine = None if choice == "frame" else find_engine()
+        # "own": the design runs on Oracle's own frame analysis (no STAAD.Pro here, or ORACLE_ANALYSIS=frame);
+        # "staad" forces STAAD, so without it the design cannot run
         return {"basis": basis_of(p).to_dict(), "results": design_mod.load_results(p),
-                "staad": {"engine": find_engine(), "gui": find_gui()}}
+                "staad": {"engine": engine, "gui": None if hosted else find_gui(),
+                          "own": engine is None and choice != "staad", "can_run": engine is not None or choice != "staad"}}
 
     @app.put("/api/design/basis")
     def design_basis(body: dict = Body(...)):
@@ -580,20 +643,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
 
         def work(progress):
             with state.lock:
-                rounds, out, changes = 0, None, []
-                for rounds in range(1, 7):
-                    tag = f" (round {rounds})" if rounds > 1 else ""
-                    out = design_mod.run(p, basis_of(p), progress=lambda st, d="": progress(st + tag, d))
-                    progress("Updating the GA" + tag, "the sizes the design needs")
-                    p.checkpoint()
-                    changed = design_mod.update_ga(p, out, basis_of(p))
-                    if not changed:
-                        p.history.pop()                     # nothing to undo
-                        break
-                    changes += changed
-                    p.save()
-                out["rounds"] = rounds
-                out["ga_changes"] = changes
+                out = design_mod.run_until_settled(p, progress)
                 return {"design": out, **changed_snapshot()}
         return start_job("design", work)
 
@@ -601,54 +651,14 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     def design_decide(body: dict = Body(...)):
         """The engineer's answer to one of the design's questions: {"key": "beam:A/1-A/3", "choice": "allow150" |
         "ga" | "leave" | "reset", "section": [b, h] with allow150}. Kept with the project for the next run."""
+        from .decide import decide
         p = state.require()
-        key, choice = str(body.get("key", "")), body.get("choice")
-        if key.startswith("stair:"):
-            # a stair's structural scheme: kept with the project, and the stairs designed again at once (no STAAD run)
-            from .detailing.stair import SCHEMES
-            if choice not in SCHEMES:
-                raise HTTPException(400, f"Unknown scheme {choice!r}.")
-            with state.lock:
-                p.decisions.setdefault("stair_schemes", {})[key[6:]] = choice
-                results = design_mod.load_results(p)
-                if results is not None and results.get("elements") is not None:
-                    results["elements"]["stairs"] = design_mod.stair_elements(p, results, basis_of(p))
-                    design_mod.results_path(p).write_text(design_mod.to_json(results), encoding="utf-8")
-                return {"decisions": p.decisions, "results": results, **changed()}
-        if key in ("foundation", "foundation_boundary", "no_wall"):
-            # the foundation system, the site boundary's grid lines, the first-floor beams with no wall under them:
-            # kept with the project, and the foundation designed again at once (no STAAD run)
-            from .detailing.foundation_design import SYSTEMS
-            if key == "foundation" and choice not in SYSTEMS:
-                raise HTTPException(400, f"Unknown foundation system {choice!r}.")
-            if key != "foundation" and not (isinstance(choice, list) and all(isinstance(c, str) for c in choice)):
-                raise HTTPException(400, f"{key} takes a list of names.")
-            with state.lock:
-                p.decisions["foundation_system" if key == "foundation" else key] = choice
-                results = design_mod.load_results(p)
-                if results is not None and results.get("elements") is not None:
-                    results["elements"]["foundation"], results["elements"]["footings"] =                         design_mod.foundation_elements(p, results, basis_of(p))
-                    design_mod.results_path(p).write_text(design_mod.to_json(results), encoding="utf-8")
-                return {"decisions": p.decisions, "results": results, **changed()}
-        if not key.startswith("beam:"):
-            raise HTTPException(400, "Decisions are about beams, stairs and the foundation.")
         with state.lock:
-            dec = p.decisions
-            for name in ("links_150", "dismissed"):
-                dec[name] = [k for k in dec.get(name, []) if k != key]
-            if choice == "allow150":
-                dec["links_150"].append(key)
-                sec = body.get("section")
-                if sec:
-                    lv = next((l for l in p.levels if key in {b["key"] for b in p.analysis()[p.levels.index(l)]["beams"]}), None)
-                    if lv is not None:
-                        p.checkpoint()
-                        lv.ga.set_size(key, [int(sec[0]), int(sec[1])], "design")
-            elif choice == "leave":
-                dec["dismissed"].append(key)
-            elif choice not in ("ga", "reset"):
-                raise HTTPException(400, f"Unknown choice {choice!r}.")
-            return {"decisions": dec, **changed()}
+            try:
+                out = decide(p, str(body.get("key", "")), body.get("choice"), body.get("section"))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+            return {**out, **changed()}
 
     @app.get("/api/model3d")
     def model_3d():
@@ -706,6 +716,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
 
     @app.post("/api/design/open")
     def design_open():
+        desktop_only()
         from .staad import open_in_staad
         p = state.require()
         try:
@@ -814,7 +825,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     # --- export --------------------------------------------------------------------------------------------
 
     def calcs_path(p) -> Path:
-        return PROJECT_DIR / "exports" / f"{p.sheet.source.stem} - design calculations.pdf"
+        return home_of(p) / "exports" / f"{p.sheet.source.stem} - design calculations.pdf"
 
     @app.post("/api/export/calcs")
     def export_calcs():
@@ -851,7 +862,7 @@ def create_app(state: Optional[State] = None) -> FastAPI:
     @app.get("/api/export/dxf")
     def export(with_architecture: bool = True):
         p = state.require()
-        out = PROJECT_DIR / "exports" / f"{p.sheet.source.stem} - GA.dxf"
+        out = home_of(p) / "exports" / f"{p.sheet.source.stem} - GA.dxf"
         export_dxf(p, out, with_architecture=with_architecture)
         return FileResponse(out, filename=out.name, media_type="application/dxf")
 
@@ -884,11 +895,151 @@ def create_app(state: Optional[State] = None) -> FastAPI:
         name = f"{p.sheet.source.stem} - GA schedule.csv"
         return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
+    # --- the agent (oracle.studio.agent) --------------------------------------------------------------------
+
+    def agent_saved(p) -> Optional[dict]:
+        f = home_of(p) / f"{p.sheet.source.stem}.agent.json"
+        if f.exists():
+            try:
+                return json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                return None
+        return None
+
+    @app.post("/api/agent/start")
+    def agent_start(body: dict = Body(default={})):
+        """Start the agent on the open drawing with the engineer's brief: {"brief", "autonomy": "ask" | "defaults",
+        "demo": true for the free scripted demo (no AI, no key)}."""
+        from .agent import AgentRun
+        p = state.require()
+        run_ = state.agent
+        if run_ is not None and run_.state in ("running", "waiting") and run_.project is p:
+            raise HTTPException(409, "The agent is already working on this project.")
+        client = app.state.agent_client
+        if body.get("demo") and client is None:
+            from .agent.demo import DemoClient          # the free demo: scripted decisions, no API key, no cost
+            client = DemoClient()
+        elif client is None and not ai.available():
+            raise HTTPException(400, "No Anthropic API key is set, so the agent cannot run. Try the free demo instead.")
+        brief = str(body.get("brief") or "")[:4000]
+        lock = state.lock
+        run_ = AgentRun(p, lock, brief, autonomy=str(body.get("autonomy") or "ask"), client=client,
+                        on_change=lambda: None, save_dir=home_of(p))
+        state.agent = run_
+        ctx = contextvars.copy_context()
+        run_._thread = threading.Thread(target=ctx.run, args=(run_._main,), daemon=True)
+        run_._thread.start()
+        return run_.snapshot()
+
+    @app.get("/api/agent")
+    def agent_status(since: int = -1):
+        """The run's timeline. With `since` (the version the page has), an unchanged run answers {"unchanged": true}."""
+        p = state.project
+        run_ = state.agent
+        if run_ is None or (p is not None and run_.project is not p):
+            saved = agent_saved(p) if p is not None else None
+            return {"run": saved, "live": False}
+        if since == run_.version:
+            return {"unchanged": True, "version": run_.version}
+        return {"run": run_.snapshot(), "live": True}
+
+    @app.post("/api/agent/answer")
+    def agent_answer(body: dict = Body(...)):
+        run_ = state.agent
+        if run_ is None:
+            raise HTTPException(409, "The agent is not running.")
+        try:
+            run_.answer(str(body.get("text") or ""))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        return {"ok": True}
+
+    @app.post("/api/agent/stop")
+    def agent_stop():
+        run_ = state.agent
+        if run_ is not None:
+            run_.stop()
+        return {"ok": True}
+
+    @app.get("/api/agent/level/{plan_id}.png")
+    def agent_level_png(plan_id: str, w: int = 1400):
+        """A level's GA over its plan, as an image for the phone (inline, sized for the screen)."""
+        p = state.require()
+        try:
+            with state.lock:
+                png = p.image(plan_id, with_ga=True, long_side=max(600, min(int(w), 2400)))
+        except KeyError:
+            raise HTTPException(404, "No such plan.")
+        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    app.state.agent_client = None                       # tests put a fake Claude here
+
     # --- the page ------------------------------------------------------------------------------------------
 
     @app.get("/")
-    def index():
+    def index(request: Request):
+        if hosted and not _allowed(request):
+            return FileResponse(WEB / "access.html", headers={"Cache-Control": "no-store"})
         return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/agent")
+    def agent_page():
+        """The agent lives in Studio now (the GA step's Assistant panel: Chat | Agent); old links land there."""
+        return RedirectResponse("/#ga", status_code=307)
+
+    @app.post("/api/access")
+    def access(request: Request, body: dict = Body(...)):
+        """The access code of the hosted Oracle: right, and the browser keeps a cookie that lets it in."""
+        from . import hosting
+        if not hosted:
+            return {"ok": True}
+        if not hosting.check_code(str(body.get("code") or "")):
+            time.sleep(1.0)
+            raise HTTPException(403, "That code is not right.")
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(hosting.ACCESS_COOKIE, hosting.access_token(hosting.access_code()), max_age=30 * 86400,
+                        httponly=True, samesite="lax", secure=_secure(request))
+        return resp
+
+    def _secure(request: Request) -> bool:
+        """Cookies are HTTPS-only when the visitor came over HTTPS (online, behind the host's proxy); over plain
+        HTTP, such as a phone on the office Wi-Fi, an HTTPS-only cookie would be dropped and the code asked again."""
+        if os.environ.get("ORACLE_INSECURE_COOKIES", "") == "1":
+            return False
+        return request.url.scheme == "https"
+
+    def _allowed(request: Request) -> bool:
+        from . import hosting
+        return hosting.has_access(request.cookies.get(hosting.ACCESS_COOKIE))
+
+    if hosted:
+        from . import hosting as _hosting
+
+        @app.middleware("http")
+        async def visitor(request: Request, call_next):
+            """Every request runs as its visitor (the session cookie, made on the first visit). The API needs the
+            access code when one is set."""
+            path = request.url.path
+            if not _allowed(request):
+                if path.startswith("/api/") and path != "/api/access":
+                    return JSONResponse({"detail": "Enter the access code first."}, status_code=401)
+                return await call_next(request)         # the access page and its files: no session, no folder
+            sid = request.cookies.get(_hosting.COOKIE) or ""
+            new = False
+            try:
+                st = sessions.get(sid)
+            except ValueError:
+                sid, new = sessions.new_id(), True
+                st = sessions.get(sid)
+            token = _hosting.current.set(st)
+            try:
+                response = await call_next(request)
+            finally:
+                _hosting.current.reset(token)
+            if new:
+                response.set_cookie(_hosting.COOKIE, sid, max_age=int(_hosting.keep_days() * 86400), httponly=True,
+                                    samesite="lax", secure=_secure(request))
+            return response
 
     @app.middleware("http")
     async def fresh_pages(request: Request, call_next):

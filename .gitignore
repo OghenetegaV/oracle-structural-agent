@@ -31,3 +31,6 @@ packaging/dist/
 demo/node_modules/
 demo/sandbox/
 demo/out/
+
+# the hosted Studio's visitors' files (python -m oracle.studio.web_main)
+workspaces/

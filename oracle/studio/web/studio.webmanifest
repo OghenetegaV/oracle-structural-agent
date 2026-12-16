@@ -1,0 +1,10 @@
+{
+  "name": "Oracle Studio",
+  "short_name": "Oracle",
+  "description": "Structural design studio with an AI agent: from the architect's plans to a checked design, detail drawings and calculations.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3f4f7",
+  "theme_color": "#2256d6",
+  "icons": [{ "src": "/web/img/icon-64.png", "sizes": "64x64", "type": "image/png" }]
+}
