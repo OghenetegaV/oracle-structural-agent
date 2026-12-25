@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Oracle Agent · From the architect's plan to the ready-to-build drawing set, in minutes</title>
+<meta name="description" content="Oracle is an AI agent for structural engineers. It lays out a reinforced-concrete building from the architect's drawing, analyses and designs it, and produces the detail drawings and calculation sheets, asking the engineer whenever a decision is theirs.">
+<meta name="theme-color" content="#0a1024">
+<meta property="og:title" content="Oracle Agent">
+<meta property="og:description" content="From the architect's plan to the ready-to-build drawing set, in minutes: safe, economical structural designs with drawings and calculations.">
+<meta property="og:image" content="media/poster.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/png" href="media/favicon.png">
+<link rel="apple-touch-icon" href="media/apple-touch-icon.png">
+<style>
+  :root {
+    --navy: #0a1024; --navy-2: #0f1a3a; --navy-3: #16244d; --blue: #2f8bff; --blue-soft: #8fc0ff;
+    --ink: #ffffff; --muted: #a9b6d3; --line: rgba(143, 192, 255, .16); --amber: #f2b544;
+    --font: "Segoe UI", "Segoe UI Variable Text", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--navy); color: var(--ink); font-family: var(--font); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  a { color: var(--blue-soft); }
+  img, video { display: block; max-width: 100%; }
+  .wrap { width: min(1160px, 100% - 40px); margin: 0 auto; }
+
+  /* top bar */
+  header { position: sticky; top: 0; z-index: 10; background: rgba(10, 16, 36, .82); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; color: var(--ink); text-decoration: none; }
+  .brand img { width: 30px; height: 30px; }
+  .brand span { font-weight: 400; color: var(--blue-soft); }
+  nav a { color: var(--muted); text-decoration: none; font-size: 15px; margin-left: 26px; }
+  nav a:hover { color: var(--ink); }
+
+  /* hero */
+  .hero { position: relative; overflow: hidden; padding: 76px 0 40px; text-align: center;
+    background: radial-gradient(1100px 620px at 50% 0%, var(--navy-3) 0%, var(--navy) 70%); }
+  .hero::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: linear-gradient(rgba(143,192,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(143,192,255,.05) 1px, transparent 1px);
+    background-size: 64px 64px; mask-image: radial-gradient(circle at 50% 30%, black 15%, transparent 70%); }
+  .kicker { position: relative; display: inline-block; color: var(--blue-soft); font-size: 14px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; }
+  .kicker::after { content: ""; display: block; width: 120px; height: 3px; margin: 14px auto 0; border-radius: 2px; background: var(--blue); }
+  h1 { position: relative; margin: 22px auto 18px; max-width: 980px; text-wrap: balance; font-size: clamp(34px, 5.6vw, 62px); line-height: 1.08; letter-spacing: -1px; }
+  .lead { position: relative; margin: 0 auto; max-width: 760px; color: var(--muted); font-size: clamp(17px, 2vw, 20px); }
+
+  /* the video */
+  .film { position: relative; margin: 44px auto 0; max-width: 1040px; }
+  .film video { width: 100%; aspect-ratio: 16 / 9; border-radius: 16px; background: #000;
+    box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px var(--line); }
+  .note { display: flex; gap: 12px; align-items: flex-start; margin: 18px auto 0; max-width: 1040px; padding: 14px 18px; border-radius: 12px; text-align: left;
+    background: rgba(242, 181, 68, .08); border: 1px solid rgba(242, 181, 68, .35); color: #f4dcae; font-size: 15px; }
+  .note b { color: var(--amber); }
+  .note i { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%;
+    background: var(--amber); color: var(--navy); font-style: normal; font-weight: 800; font-size: 14px; }
+
+  /* sections */
+  section { padding: 84px 0; }
+  section + section { border-top: 1px solid var(--line); }
+  h2 { margin: 0 0 12px; font-size: clamp(28px, 3.6vw, 40px); letter-spacing: -.5px; line-height: 1.15; }
+  .sub { margin: 0 0 40px; max-width: 720px; color: var(--muted); font-size: 18px; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; counter-reset: step; }
+  .step { position: relative; padding: 24px 22px 22px; border-radius: 16px; background: var(--navy-2); border: 1px solid var(--line); }
+  .step::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 14px;
+    border-radius: 50%; background: rgba(47,139,255,.16); color: var(--blue-soft); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--blue); }
+  .step h3 { margin: 0 0 6px; font-size: 18px; }
+  .step p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .shot { margin: 0; overflow: hidden; border-radius: 16px; background: var(--navy-2); border: 1px solid var(--line); }
+  .shot img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; background: #eef1f6; }
+  .shot.tall img { aspect-ratio: auto; height: 100%; max-height: 520px; object-position: top; }
+  .shot figcaption { padding: 16px 20px 18px; }
+  .shot figcaption b { display: block; margin-bottom: 4px; font-size: 17px; }
+  .shot figcaption span { color: var(--muted); font-size: 15px; }
+  .shots .wide { grid-column: 1 / -1; }
+  .shots .wide img { aspect-ratio: 21 / 10; object-position: center; }
+
+  .why { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+  .card { padding: 26px 24px; border-radius: 16px; background: linear-gradient(180deg, var(--navy-2), rgba(15,26,58,.4)); border: 1px solid var(--line); }
+  .card svg { width: 30px; height: 30px; margin-bottom: 14px; stroke: var(--blue-soft); fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .card h3 { margin: 0 0 8px; font-size: 19px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+
+  .codes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
+  .codes span { padding: 9px 16px; border-radius: 999px; background: rgba(47,139,255,.1); border: 1px solid rgba(47,139,255,.4); color: var(--blue-soft); font-weight: 600; font-size: 15px; }
+
+  .close { text-align: center; background: radial-gradient(900px 500px at 50% 100%, var(--navy-3), var(--navy) 70%); }
+  .close img { width: 84px; height: 84px; margin: 0 auto 20px; }
+  .close .sub { margin: 0 auto; }
+
+  footer { padding: 26px 0 34px; border-top: 1px solid var(--line); color: #7d8bab; font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+
+  @media (max-width: 960px) {
+    .steps { grid-template-columns: repeat(2, 1fr); }
+    .why { grid-template-columns: 1fr; }
+    .shots { grid-template-columns: 1fr; }
+    .shot.tall img { max-height: 420px; }
+  }
+  @media (max-width: 600px) {
+    nav { display: none; }
+    .hero { padding: 52px 0 28px; }
+    .film video { border-radius: 10px; }
+    section { padding: 60px 0; }
+    .steps { grid-template-columns: 1fr; }
+    .sub { font-size: 16.5px; margin-bottom: 28px; }
+    .shots .wide img { aspect-ratio: 16 / 11; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="media/icon.png" alt="" width="30" height="30">Oracle <span>Agent</span></a>
+    <nav><a href="#how">How it works</a><a href="#outputs">What it makes</a><a href="#why">Why it's different</a></nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <div class="kicker">AI agent for structural engineers</div>
+    <h1>From the architect's plan to the ready&#8209;to&#8209;build drawing set, in minutes</h1>
+    <p class="lead">Oracle is an AI agent for structural engineers. It lays out a reinforced-concrete building on the architect's own plans, designs every member to be safe and economical, and produces the detail drawings and calculation sheets, asking the engineer whenever a decision is theirs.</p>
+
+    <div class="film">
+      <video controls playsinline preload="metadata" poster="media/poster.jpg">
+        <source src="media/oracle-agent-demo.mp4" type="video/mp4">
+        Your browser cannot play this video. <a href="media/oracle-agent-demo.mp4">Download it (MP4)</a>.
+      </video>
+    </div>
+    <p class="note"><i>i</i><span><b>This video shows the free demo.</b> In demo mode a fixed script stands in for Claude's decisions; the analysis, design, drawings and calculations are all done by Oracle's own engineering engines, exactly as in a live run. A live run with Claude makes those decisions itself.</span></p>
+  </div>
+</div>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="sub">The agent drives Oracle Studio step by step. Every step shows up live in Studio, and the engineer can stop it and take over at any point.</p>
+    <div class="steps">
+      <div class="step"><h3>Reads the drawing</h3><p>Opens the architect's DWG or DXF, finds the floor plans, the grid and the walls.</p></div>
+      <div class="step"><h3>Lays out the GA</h3><p>Places columns, beams and slabs, checks the scheme, and asks the engineer to approve it.</p></div>
+      <div class="step"><h3>Analyses and designs</h3><p>Analyses the whole frame and designs beams, columns, slabs, foundations and stairs to the chosen code.</p></div>
+      <div class="step"><h3>Drawings, calcs, report</h3><p>Makes the detail drawings, bar schedules and calculation sheets, and writes up every decision for checking.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="outputs">
+  <div class="wrap">
+    <h2>What it makes</h2>
+    <p class="sub">Not a chat answer: the drawings and calculations an engineer checks, signs and issues.</p>
+    <div class="shots">
+      <figure class="shot wide"><img src="media/ga-card.jpg" alt="The general arrangement laid out on the architect's plan, with the agent asking the engineer to approve it" loading="lazy">
+        <figcaption><b>The general arrangement, on the architect's plan</b><span>Columns, beams and slabs laid out on the grid and checked, with the agent asking for approval before it designs anything.</span></figcaption></figure>
+      <figure class="shot"><img src="media/sheet-card.jpg" alt="A beam reinforcement detail sheet with its bar bending schedule" loading="lazy">
+        <figcaption><b>Detail drawings and bar schedules</b><span>Beam, column, slab, foundation and stair details on a standard sheet, with the steel quantities.</span></figcaption></figure>
+      <figure class="shot"><img src="media/rebar-card.jpg" alt="The 3D model with every reinforcement bar from the detail drawings shown in place" loading="lazy">
+        <figcaption><b>Every bar, in 3D</b><span>The bars from the detail drawings shown in place, so the reinforcement can be checked in three dimensions.</span></figcaption></figure>
+      <figure class="shot tall"><img src="media/ask-card.jpg" alt="The agent asking how a failing stair should span, with its recommendation" loading="lazy">
+        <figcaption><b>It asks, it doesn't guess</b><span>When a decision is the engineer's, like how a stair should span, the agent asks and recommends an option.</span></figcaption></figure>
+      <figure class="shot tall"><img src="media/report-card.jpg" alt="The agent's report listing its decisions, assumptions and what to check" loading="lazy">
+        <figcaption><b>A report for the engineer to check</b><span>Every decision, every default it took, the design results, and what to check before signing.</span></figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="why">
+  <div class="wrap">
+    <h2>Why it's different</h2>
+    <p class="sub">Structural software makes the engineer build the model by hand. General AI chatbots can talk about structures but cannot produce a design anyone can sign. Oracle does the work, and shows it.</p>
+    <div class="why">
+      <div class="card"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+        <h3>Safe and economical designs</h3><p>Every beam, column, slab, foundation and stair is checked against the design code at every critical section, and made bigger only where a check demands it. Bars are chosen to the area each section needs, so the design is safe without wasted concrete or steel, and the bar schedules give the quantities for costing.</p></div>
+      <div class="card"><svg viewBox="0 0 24 24"><path d="M3 21V8l9-5 9 5v13"/><path d="M8 21v-7h8v7M3 13h18"/></svg>
+        <h3>Starts where projects start</h3><p>From the architect's own drawing, through layout, analysis, design, detailing and calculations, in one place.</p></div>
+      <div class="card"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h4"/></svg>
+        <h3>The AI never does the arithmetic</h3><p>Tested engineering engines do every calculation to BS 8110, Eurocode 2 or ACI 318. The AI decides what to do next and explains why.</p></div>
+      <div class="card"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/><path d="M17 4l2 2 3-3"/></svg>
+        <h3>The engineer stays in charge</h3><p>It asks when a decision is theirs, reports every assumption, and hands over at any step, even from a phone on site.</p></div>
+    </div>
+    <div class="codes"><span>BS 8110</span><span>Eurocode 2 (UK National Annex)</span><span>ACI 318-19 (SI)</span><span>DWG and DXF in, DXF and PDF out</span></div>
+  </div>
+</section>
+
+<section class="close">
+  <div class="wrap">
+    <img src="media/icon.png" alt="" width="84" height="84">
+    <h2>Oracle Agent</h2>
+    <p class="sub">From the architect's plan to the ready-to-build drawing set, in minutes.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 Oracle</span>
+    <span>The video shows Oracle's free demo mode, recorded on a synthetic sample drawing.</span>
+  </div>
+</footer>
+
+</body>
+</html>
