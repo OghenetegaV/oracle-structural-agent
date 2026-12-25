@@ -2,10 +2,10 @@ import { AbsoluteFill, Audio, Easing, Img, interpolate, OffthreadVideo, Sequence
 import { BLUE, BLUE_SOFT, END, FONT, FPS, INK, NAVY, NAVY_2, SCREEN_IN, TITLE } from "./theme";
 
 type Box = { x: number; y: number; w: number; h: number };
-type Ev = { t: number; name: string; id?: string; duration?: number; box?: Box | null; label?: string };
+type Ev = { t: number; name: string; id?: string; duration?: number; box?: Box | null; label?: string; seconds?: number; cap?: "left" };
 type Timeline = { duration: number; events: Ev[] };
 type Voice = Record<string, { duration: number; words: [number, number, string][] }>;
-type Script = { title: string; kicker: string; lines: { id: string; text: string }[] };
+type Script = { title: string; kicker: string; tag?: string; tagline?: string; lines: { id: string; text: string }[] };
 export type DemoProps = { id: string; timeline: Timeline; voice: Voice; script: Script };
 
 export const demoLength = (tl: Timeline) => SCREEN_IN + tl.duration + END - 0.4;
@@ -87,10 +87,12 @@ const Captions: React.FC<{ events: Ev[]; voice: Voice; script: Script; t: number
   const n = v.words.length;
   const at = (k: number) => (n ? v.words[Math.min(n - 1, Math.round((k * n) / tokens.length))][0] : 0);
   const show = interpolate(into, [0, 0.18, last - 0.22, last], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  // a shot on something at the right (the agent's panel) keeps the captions to the left, clear of it
+  const left = [...events].reverse().find((e) => e.name === "camera" && e.t <= t)?.cap === "left";
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 46 }}>
+    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: left ? "flex-start" : "center", padding: left ? "0 0 46px 56px" : "0 0 46px 0" }}>
       <div style={{
-        opacity: show, transform: `translateY(${(1 - show) * 12}px)`, maxWidth: 1440, padding: "16px 30px", borderRadius: 16,
+        opacity: show, transform: `translateY(${(1 - show) * 12}px)`, maxWidth: left ? 1020 : 1440, padding: "16px 30px", borderRadius: 16,
         background: "rgba(10,16,36,.82)", backdropFilter: "blur(10px)", boxShadow: "0 10px 30px rgba(0,0,0,.35), inset 0 0 0 1px rgba(143,192,255,.16)",
         fontFamily: FONT, fontSize: 36, fontWeight: 600, lineHeight: 1.3, color: INK, textAlign: "center", letterSpacing: 0.2,
       }}>
@@ -122,6 +124,36 @@ const KeyCaps: React.FC<{ events: Ev[]; t: number }> = ({ events, t }) => {
   );
 };
 
+// Where the edit skipped a wait: how much time passed, so nothing looks faster than it is.
+const Later: React.FC<{ events: Ev[]; t: number }> = ({ events, t }) => {
+  const { fps } = useVideoConfig();
+  const k = [...events].reverse().find((e) => e.name === "skip" && e.t - 0.05 <= t && t <= e.t + 2.4);
+  if (!k) return null;
+  const pop = spring({ frame: Math.round((t - k.t) * fps), fps, config: { damping: 16, stiffness: 160 } });
+  const out = interpolate(t, [k.t + 2.0, k.t + 2.4], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const s = Math.round(k.seconds || 0), when = s >= 90 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+  return (
+    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", paddingTop: 34 }}>
+      <div style={{
+        opacity: Math.min(pop, out), transform: `translateY(${(1 - pop) * -16}px)`, display: "flex", alignItems: "center", gap: 14,
+        padding: "12px 26px", borderRadius: 999, background: "rgba(10,16,36,.86)", color: INK, fontFamily: FONT, fontSize: 30, fontWeight: 600,
+        boxShadow: `0 10px 30px rgba(0,0,0,.4), inset 0 0 0 1.5px ${BLUE}`,
+      }}>
+        <svg width="34" height="22" viewBox="0 0 34 22"><path d="M2 2l13 9-13 9zM18 2l13 9-13 9z" fill={BLUE_SOFT} /></svg>
+        {when} later{k.label && k.label !== "later" ? <span style={{ color: BLUE_SOFT, fontWeight: 500 }}>· {k.label}</span> : null}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+// A standing label in the corner, e.g. that the run is the free scripted demo.
+const Tag: React.FC<{ text?: string; appear: number }> = ({ text, appear }) => !text ? null : (
+  <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "flex-start", padding: "22px 30px" }}>
+    <div style={{ opacity: appear * 0.92, padding: "8px 18px", borderRadius: 10, background: "rgba(10,16,36,.8)", color: BLUE_SOFT,
+      fontFamily: FONT, fontSize: 21, fontWeight: 600, letterSpacing: 1.5, textTransform: "uppercase", boxShadow: "inset 0 0 0 1px rgba(143,192,255,.3)" }}>{text}</div>
+  </AbsoluteFill>
+);
+
 const TitleCard: React.FC<{ script: Script }> = ({ script }) => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -142,7 +174,7 @@ const TitleCard: React.FC<{ script: Script }> = ({ script }) => {
   );
 };
 
-const EndCard: React.FC = () => {
+const EndCard: React.FC<{ tagline?: string }> = ({ tagline }) => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
   const a = spring({ frame: f, fps, config: { damping: 20, stiffness: 90 } });
@@ -154,7 +186,7 @@ const EndCard: React.FC = () => {
       {/* position: relative keeps it above the absolutely positioned background */}
       <div style={{ position: "relative", color: INK, fontSize: 68, fontWeight: 700, marginTop: 22, opacity: a }}>Oracle Studio</div>
       <div style={{ color: BLUE_SOFT, fontSize: 26, letterSpacing: 4, textTransform: "uppercase", marginTop: 14, opacity: b, transform: `translateY(${(1 - b) * 14}px)` }}>
-        From the architect's plan to the plotted drawing set
+        {tagline || "From the architect's plan to the plotted drawing set"}
       </div>
     </AbsoluteFill>
   );
@@ -195,10 +227,12 @@ export const Demo: React.FC<DemoProps> = ({ id, timeline, voice, script }) => {
       <Sequence from={Math.round(SCREEN_IN * FPS)} durationInFrames={Math.ceil((timeline.duration + 0.2) * FPS)} name="Screen">
         <Screen id={id} events={ev} t={Math.max(0, t)} appear={appear} />
         <KeyCaps events={ev} t={t} />
+        <Later events={ev} t={t} />
+        <Tag text={script.tag} appear={appear} />
         <Captions events={ev} voice={voice} script={script} t={t} />
       </Sequence>
       <Sequence from={Math.round(endAt * FPS)} name="End">
-        <EndCard />
+        <EndCard tagline={script.tagline} />
       </Sequence>
 
       <Audio src={staticFile("music.wav")} volume={musicVolume(ev, voice, total)} />

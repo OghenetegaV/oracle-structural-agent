@@ -311,11 +311,19 @@ def _preview(out) -> str:
     if isinstance(out, list):
         return "Image of the level"
     text = str(out)
+    if text.startswith("Design basis now:"):
+        return "Design basis updated"
     try:
         data = json.loads(text)
     except ValueError:
         return text[:400]
     if isinstance(data, dict):
+        if "views" in data and "file" in data:            # project_overview: the drawing in a line
+            views, g = data.get("views") or [], data.get("grid") or {}
+            grid = f"grid {'–'.join([g['vertical'][0], g['vertical'][-1]])} × {'–'.join([g['horizontal'][0], g['horizontal'][-1]])}" \
+                if g.get("vertical") and g.get("horizontal") else "no grid found"
+            return (f"{len(views)} plan(s), {sum(1 for v in views if v.get('framed'))} framed; {grid}; "
+                    f"{len(data.get('levels') or [])} framing level(s)" + ("; a GA exists" if data.get("has_ga") else ""))
         for key in ("summary", "reply"):
             if data.get(key):
                 return str(data[key])[:400]

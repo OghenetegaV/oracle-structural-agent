@@ -3,7 +3,7 @@ import { Demo, demoLength, type DemoProps } from "./Demo";
 import { FPS } from "./theme";
 
 // One composition per recorded demo (public/<id>/: screen.mp4, timeline.json, voice.json, script.json, *.mp3).
-const DEMOS = ["rename-grid"];
+const DEMOS = ["rename-grid", "agent-demo"];
 
 const load = async (id: string) => {
   const get = async (f: string) => (await fetch(staticFile(`${id}/${f}`))).json();

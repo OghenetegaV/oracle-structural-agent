@@ -54,9 +54,13 @@ const CURSOR = () => {
 };
 
 export class Recorder {
-  constructor(id, { port = 8791 } = {}) {
+  /* drawing: the drawing (and its project) to copy into the sandbox; env: extra settings for Studio. */
+  constructor(id, { port = 8791, drawing = null, env = {} } = {}) {
     this.id = id;
     this.port = port;
+    this.drawing = drawing;
+    this.env = env;
+    this.cuts = [];
     this.out = path.join(DEMO, "out", id);
     this.frames = path.join(this.out, "frames");
     this.voice = JSON.parse(fs.readFileSync(path.join(DEMO, "public", id, "voice.json"), "utf8"));
@@ -69,9 +73,10 @@ export class Recorder {
   async start() {
     fs.rmSync(this.out, { recursive: true, force: true });
     fs.mkdirSync(this.frames, { recursive: true });
-    execFileSync("python", [path.join(DEMO, "tools", "make_sandbox.py")], { stdio: "inherit" });
+    execFileSync("python", [path.join(DEMO, "tools", "make_sandbox.py"), ...(this.drawing ? [this.drawing] : [])], { stdio: "inherit" });
     this.server = spawn("python", ["-m", "oracle.studio", "--no-browser", "--port", String(this.port)],
-      { cwd: path.join(DEMO, "sandbox"), stdio: "ignore", windowsHide: true });
+      { cwd: path.join(DEMO, "sandbox"), stdio: "ignore", windowsHide: true,
+        env: { ...process.env, ANTHROPIC_API_KEY: "", PYTHONIOENCODING: "utf-8", ...this.env } });
     for (let i = 0; i < 60; i++) {
       try { if ((await fetch(`${this.url}api/status`)).ok) break; } catch { /* not up yet */ }
       await sleep(500);
@@ -174,6 +179,18 @@ export class Recorder {
     for (const ch of text) { await this.page.keyboard.type(ch); await sleep(delay + Math.random() * 50); }
   }
 
+  /* Cut a wait out of the video: `wait` runs while the recording carries on, and the edit jumps from its start to
+     its end, showing how much time passed. No narration may fall inside a cut. */
+  async cut(wait, label = "later") {
+    await this.hold(0.25);
+    const a = this.t();
+    await wait();
+    await this.hold(0.35);
+    const b = this.t();
+    this.cuts.push([a, b]);
+    if (b - a >= 3) this.events.push({ t: +a.toFixed(3), name: "skip", seconds: +(b - a).toFixed(1), label });   // a blink needs no marker
+  }
+
   async key(k, label) { this.mark("key", { label: label || k }); await this.page.keyboard.press(k); }
 
   /* Stop capturing, close everything, and build screen.mp4 + timeline.json. */
@@ -184,10 +201,22 @@ export class Recorder {
     await sleep(300);
     await this.browser.close();
     this.server.kill();
-    const frames = this.frameLog.sort((a, b) => a[0] - b[0]);
+    // take the cuts out: frames inside one are dropped (bar the one on screen at its end, which shows at its
+    // start), and every later frame and event moves earlier by the time cut
+    const cutBefore = (t) => this.cuts.reduce((s, [a, b]) => s + Math.max(0, Math.min(t, b) - a), 0);
+    let frames = this.frameLog.map(([ts, f]) => [ts - this.t0, f]).sort((a, b) => a[0] - b[0]);
+    for (const [a, b] of this.cuts) {
+      const atEnd = [...frames].reverse().find(([t]) => t <= b);
+      frames = frames.filter(([t]) => t <= a || t >= b);
+      if (atEnd && atEnd[0] > a) frames.push([b, atEnd[1]]);
+      frames.sort((x, y) => x[0] - y[0]);
+    }
+    frames = frames.map(([t, f]) => [t - cutBefore(t) + this.t0, f]);
+    for (const e of this.events) e.t = +(e.t - cutBefore(e.t)).toFixed(3);      // a skip sits at its own cut's start
+    const cutTotal = cutBefore(end);
     const lines = [];
     for (let i = 0; i < frames.length; i++) {
-      const t = Math.max(0, frames[i][0] - this.t0), next = i + 1 < frames.length ? frames[i + 1][0] - this.t0 : end;
+      const t = Math.max(0, frames[i][0] - this.t0), next = i + 1 < frames.length ? frames[i + 1][0] - this.t0 : end - cutTotal;
       if (i === 0 && t > 0) lines.push(`file 'frames/${frames[0][1]}'`, `duration ${t.toFixed(4)}`);
       lines.push(`file 'frames/${frames[i][1]}'`, `duration ${Math.max(0.001, next - t).toFixed(4)}`);
     }
@@ -199,9 +228,9 @@ export class Recorder {
       { cwd: this.out, stdio: "inherit" });
     const pub = path.join(DEMO, "public", this.id);
     fs.copyFileSync(mp4, path.join(pub, "screen.mp4"));
-    const timeline = { id: this.id, duration: +end.toFixed(3), size: [1920, 1080], frames: frames.length, events: this.events };
+    const timeline = { id: this.id, duration: +(end - cutTotal).toFixed(3), cut: +cutTotal.toFixed(1), size: [1920, 1080], frames: frames.length, events: this.events };
     fs.writeFileSync(path.join(pub, "timeline.json"), JSON.stringify(timeline, null, 1));
-    console.log(`${this.id}: ${end.toFixed(1)} s, ${frames.length} frames -> public/${this.id}/screen.mp4`);
+    console.log(`${this.id}: ${(end - cutTotal).toFixed(1)} s (${cutTotal.toFixed(0)} s cut), ${frames.length} frames -> public/${this.id}/screen.mp4`);
   }
 }
 

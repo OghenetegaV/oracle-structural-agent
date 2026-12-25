@@ -1,0 +1,374 @@
+{
+ "id": "agent-demo",
+ "duration": 119.019,
+ "cut": 150.5,
+ "size": [
+  1920,
+  1080
+ ],
+ "frames": 4735,
+ "events": [
+  {
+   "t": 0.633,
+   "name": "line",
+   "id": "intro",
+   "duration": 9.888
+  },
+  {
+   "t": 0.633,
+   "name": "camera",
+   "box": null
+  },
+  {
+   "t": 10.979,
+   "name": "line",
+   "id": "open",
+   "duration": 5.496
+  },
+  {
+   "t": 11.779,
+   "name": "click",
+   "x": 935,
+   "y": 523.4765625
+  },
+  {
+   "t": 13.801,
+   "name": "camera",
+   "box": {
+    "x": 470,
+    "y": 364.234375,
+    "w": 980,
+    "h": 351.53125
+   }
+  },
+  {
+   "t": 15.049,
+   "name": "click",
+   "x": 659.328125,
+   "y": 571.796875
+  },
+  {
+   "t": 15.096,
+   "name": "camera",
+   "box": null
+  },
+  {
+   "t": 16.939,
+   "name": "line",
+   "id": "handover",
+   "duration": 4.704
+  },
+  {
+   "t": 18.48,
+   "name": "click",
+   "x": 468.796875,
+   "y": 27.5
+  },
+  {
+   "t": 18.937,
+   "name": "camera",
+   "box": {
+    "x": 645,
+    "y": 275.734375,
+    "w": 500,
+    "h": 584.515625
+   }
+  },
+  {
+   "t": 21.273,
+   "name": "click",
+   "x": 895,
+   "y": 698.5078125
+  },
+  {
+   "t": 22.099,
+   "name": "line",
+   "id": "brief",
+   "duration": 5.616
+  },
+  {
+   "t": 22.137,
+   "name": "camera",
+   "box": {
+    "x": 1515,
+    "y": 274.21875,
+    "w": 431,
+    "h": 556.140625
+   },
+   "cap": "left"
+  },
+  {
+   "t": 22.984,
+   "name": "click",
+   "x": 1730.5,
+   "y": 364.8125
+  },
+  {
+   "t": 27.085,
+   "name": "click",
+   "x": 1619.359375,
+   "y": 471.59375
+  },
+  {
+   "t": 28.177,
+   "name": "line",
+   "id": "demo",
+   "duration": 10.2
+  },
+  {
+   "t": 30.176,
+   "name": "click",
+   "x": 1819.75,
+   "y": 651.078125
+  },
+  {
+   "t": 38.835,
+   "name": "click",
+   "x": 1730.5,
+   "y": 771.2109375
+  },
+  {
+   "t": 39.008,
+   "name": "line",
+   "id": "layout",
+   "duration": 7.464
+  },
+  {
+   "t": 39.008,
+   "name": "camera",
+   "box": null
+  },
+  {
+   "t": 44.051,
+   "name": "camera",
+   "box": {
+    "x": 1530,
+    "y": 156,
+    "w": 400,
+    "h": 540
+   },
+   "cap": "left"
+  },
+  {
+   "t": 47.181,
+   "name": "skip",
+   "seconds": 5.7,
+   "label": "the agent lays out and checks the GA"
+  },
+  {
+   "t": 47.181,
+   "name": "line",
+   "id": "look",
+   "duration": 6.12
+  },
+  {
+   "t": 47.23,
+   "name": "camera",
+   "box": {
+    "x": 250,
+    "y": 56,
+    "w": 1290,
+    "h": 1024
+   }
+  },
+  {
+   "t": 50.316,
+   "name": "camera",
+   "box": {
+    "x": 1525,
+    "y": 733.8125,
+    "w": 411,
+    "h": 362.1875
+   },
+   "cap": "left"
+  },
+  {
+   "t": 53.765,
+   "name": "line",
+   "id": "approve",
+   "duration": 3.168
+  },
+  {
+   "t": 54.994,
+   "name": "click",
+   "x": 1730.5,
+   "y": 928.7734375
+  },
+  {
+   "t": 57.391,
+   "name": "line",
+   "id": "design",
+   "duration": 7.128
+  },
+  {
+   "t": 57.396,
+   "name": "camera",
+   "box": {
+    "x": 1530,
+    "y": 550,
+    "w": 400,
+    "h": 540
+   },
+   "cap": "left"
+  },
+  {
+   "t": 65.249,
+   "name": "skip",
+   "seconds": 13.4,
+   "label": "analysis and design"
+  },
+  {
+   "t": 65.249,
+   "name": "line",
+   "id": "stair",
+   "duration": 7.728
+  },
+  {
+   "t": 65.287,
+   "name": "camera",
+   "box": {
+    "x": 1525,
+    "y": 688.15625,
+    "w": 411,
+    "h": 407.84375
+   },
+   "cap": "left"
+  },
+  {
+   "t": 73.452,
+   "name": "line",
+   "id": "across",
+   "duration": 3.792
+  },
+  {
+   "t": 73.717,
+   "name": "click",
+   "x": 1730.5,
+   "y": 878.7734375
+  },
+  {
+   "t": 77.979,
+   "name": "skip",
+   "seconds": 9.7,
+   "label": "the design runs again"
+  },
+  {
+   "t": 77.979,
+   "name": "line",
+   "id": "outputs",
+   "duration": 5.352
+  },
+  {
+   "t": 77.981,
+   "name": "camera",
+   "box": {
+    "x": 1530,
+    "y": 550,
+    "w": 400,
+    "h": 540
+   },
+   "cap": "left"
+  },
+  {
+   "t": 84.055,
+   "name": "skip",
+   "seconds": 121.8,
+   "label": "detail drawings and calculation sheets"
+  },
+  {
+   "t": 84.055,
+   "name": "line",
+   "id": "report",
+   "duration": 7.08
+  },
+  {
+   "t": 84.439,
+   "name": "camera",
+   "box": {
+    "x": 1530,
+    "y": 156,
+    "w": 400,
+    "h": 580
+   },
+   "cap": "left"
+  },
+  {
+   "t": 91.599,
+   "name": "line",
+   "id": "studio",
+   "duration": 6.84
+  },
+  {
+   "t": 91.6,
+   "name": "camera",
+   "box": null
+  },
+  {
+   "t": 92.692,
+   "name": "click",
+   "x": 726.8359375,
+   "y": 27.5
+  },
+  {
+   "t": 96.012,
+   "name": "click",
+   "x": 820.1796875,
+   "y": 27.5
+  },
+  {
+   "t": 96.987,
+   "name": "click",
+   "x": 290.5703125,
+   "y": 768.7890625
+  },
+  {
+   "t": 98.932,
+   "name": "camera",
+   "box": {
+    "x": 185,
+    "y": 211.984375,
+    "w": 717.6,
+    "h": 422.3671875
+   }
+  },
+  {
+   "t": 101.041,
+   "name": "line",
+   "id": "rebar",
+   "duration": 7.896
+  },
+  {
+   "t": 101.041,
+   "name": "camera",
+   "box": null
+  },
+  {
+   "t": 102.193,
+   "name": "click",
+   "x": 617.3203125,
+   "y": 27.5
+  },
+  {
+   "t": 104.695,
+   "name": "click",
+   "x": 24.828125,
+   "y": 833.296875
+  },
+  {
+   "t": 105.941,
+   "name": "camera",
+   "box": {
+    "x": 590.6,
+    "y": 260.8,
+    "w": 628.8,
+    "h": 573.44
+   }
+  },
+  {
+   "t": 111.474,
+   "name": "line",
+   "id": "outro",
+   "duration": 5.208
+  }
+ ]
+}

@@ -171,6 +171,12 @@ def _code_in(brief: str):
     return None
 
 
+def _bearing_in(brief: str):
+    """The allowable bearing pressure the brief gives, in kN/m² (e.g. "bearing pressure 150 kN/m²"), or None."""
+    m = re.search(r"bearing[^0-9]{0,40}?(\d+(?:\.\d+)?)\s*kn", brief.lower())
+    return float(m.group(1)) if m else None
+
+
 def _pick(answer: str, options: list) -> int:
     """Which option an answer chose (the first one when it was a default or not recognised)."""
     a = (answer or "").replace("(default)", "").strip().lower()
@@ -220,6 +226,11 @@ def next_turn(messages: list):
                                            "options": [{"label": l, "detail": d} for l, _k, d in CODES]})])
         return ("Setting the code the engineer chose.",
                 [_use("set_design_code", {"code": CODES[_pick(q[2], CODES)][1]})])
+
+    bearing = _bearing_in(brief)
+    if bearing and "set_design_basis" not in called:
+        return (f"The brief gives the allowable bearing pressure, {bearing:g} kN/m², so the foundations are sized to it.",
+                [_use("set_design_basis", {"values": {"bearing": bearing}})])
 
     if "propose_ga" not in called:
         return ("Laying out the structure: in this demo, a column at every grid intersection, beams along the grid lines "
@@ -310,9 +321,13 @@ def _report(hist, ov, checks, design, brief) -> str:
             told.append(f"- {h[1]['question'].split('.')[0]}: **{ans.replace('(default) ', '')}**"
                         + (" (my default: please confirm)" if ans.startswith("(default)") else ""))
     if any(h[0] == "set_design_code" for h in hist) and not _asked(hist, "Which design code"):
-        told.append(f"- Design code from the brief: **{code_name}**")
-    told.append("- Bearing pressure, concrete and steel grades, loads: Studio's defaults (the brief did not give them); "
-                "confirm them for the site")
+        told.append(f"- Design code: **{code_name}**" + (" (set in Studio)" if ov.get("design_code") else " (from the brief)"))
+    basis = next((h[1]["values"] for h in hist if h[0] == "set_design_basis"), {})
+    if basis.get("bearing"):
+        told.append(f"- Allowable bearing pressure from the brief: **{basis['bearing']:g} kN/m²**")
+    told.append(("- Concrete and steel grades, loads" if basis.get("bearing") else
+                 "- Bearing pressure, concrete and steel grades, loads")
+                + ": Studio's defaults (the brief did not give them); confirm them for the site")
 
     enlarged = design.get("ga_changes") or []
     failed = design.get("failed") or []

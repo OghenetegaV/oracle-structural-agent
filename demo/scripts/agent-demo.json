@@ -1,0 +1,76 @@
+{
+  "id": "agent-demo",
+  "title": "The Oracle Agent",
+  "kicker": "From drawing to design · Free demo",
+  "tag": "Free demo · scripted, no AI",
+  "voice": "en-NG-AbeoNeural",
+  "tagline": "From the architect's plan to the ready-to-build drawing set, in minutes",
+  "rate": "-4%",
+  "lines": [
+    {
+      "id": "intro",
+      "text": "This is the Oracle Agent. It takes an architect's drawing and carries the structure through to a checked design, detail drawings and calculation sheets."
+    },
+    {
+      "id": "open",
+      "text": "We open a two-storey house, and choose the design code: BS 8110.",
+      "say": "We open a two-storey house, and choose the design code: B S eighty-one ten."
+    },
+    {
+      "id": "handover",
+      "text": "On the general arrangement step, we hand the whole project to the agent."
+    },
+    {
+      "id": "brief",
+      "text": "We give it a short brief, and ask it to check with us whenever a decision is ours."
+    },
+    {
+      "id": "demo",
+      "text": "This preview runs the free demo: a fixed script stands in for Claude's decisions. Every calculation is still done by Oracle's own engineering engines."
+    },
+    {
+      "id": "layout",
+      "text": "The agent reads the drawing, lays out columns, beams and slabs on the grid, and checks the layout for errors."
+    },
+    {
+      "id": "look",
+      "text": "It looks at the floor over its plan, then asks us to approve the GA before it designs anything."
+    },
+    {
+      "id": "approve",
+      "text": "It looks right, so we approve it."
+    },
+    {
+      "id": "design",
+      "text": "Oracle analyses the whole frame, then designs every beam, column, slab and foundation, and the stair."
+    },
+    {
+      "id": "stair",
+      "text": "The stair does not pass spanning along the flight. The agent doesn't guess: it asks us how the stair should span."
+    },
+    {
+      "id": "across",
+      "text": "We take its recommendation, and it designs again."
+    },
+    {
+      "id": "outputs",
+      "text": "With everything passing, it makes the detail drawings and the calculation sheets."
+    },
+    {
+      "id": "report",
+      "text": "Then it writes a report: every decision, every default it took, and what the engineer must check before signing."
+    },
+    {
+      "id": "studio",
+      "text": "Everything it made is in Studio: the design results, and the detail drawings, ready to check and issue."
+    },
+    {
+      "id": "rebar",
+      "text": "In the 3D model, every bar from the detail drawings sits in its place, so the reinforcement can be checked in three dimensions."
+    },
+    {
+      "id": "outro",
+      "text": "The engineer stays in charge, and can take over from the agent at any step."
+    }
+  ]
+}

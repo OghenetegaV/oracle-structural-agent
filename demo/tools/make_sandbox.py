@@ -28,10 +28,11 @@ def main() -> None:
             shutil.copy2(ROOT / f, SANDBOX / f)
     (SANDBOX / "input_dwgs").mkdir()
     (SANDBOX / "projects").mkdir()
-    drawings = [p for p in (ROOT / "input_dwgs").glob(f"{name}*") if p.is_file()]
+    # the office drawings in input_dwgs, or a public sample (samples/), e.g. "Sample - two-storey house (synthetic)"
+    drawings = [p for d in ("input_dwgs", "samples") for p in (ROOT / d).glob(f"{name}*") if p.is_file()]
     projects = [p for p in (ROOT / "projects").glob(f"{name}.*") if p.is_file()]
     if not drawings:
-        raise SystemExit(f"No drawing called {name} in input_dwgs.")
+        raise SystemExit(f"No drawing called {name} in input_dwgs or samples.")
     for p in drawings:
         shutil.copy2(p, SANDBOX / "input_dwgs" / p.name)
     for p in projects:
